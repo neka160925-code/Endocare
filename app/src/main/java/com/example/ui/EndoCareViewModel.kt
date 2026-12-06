@@ -1,0 +1,692 @@
+package com.example.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiRecipeGenerator
+import com.example.ai.AiRecipeUiState
+import com.example.ai.WellnessAiAssistant
+import com.example.ai.WellnessAiUiState
+import com.example.data.BackupPayload
+import com.example.data.EndoCareRepository
+import com.example.data.MedicalVaultStorage
+import com.example.domain.ClinicalReportData
+import com.example.domain.ConsultationQuestionsEngine
+import com.example.domain.CycleAnalyticsEngine
+import com.example.domain.CycleInsights
+import com.example.domain.FoodTriggerInsight
+import com.example.domain.MonthlyPainStat
+import com.example.domain.NutritionCatalog
+import com.example.model.AppSettings
+import com.example.model.DailyLog
+import com.example.model.DigestiveReaction
+import com.example.model.EndoBellyLevel
+import com.example.model.EndoDate
+import com.example.model.FlowIntensity
+import com.example.model.FoodLogEntry
+import com.example.model.MealTime
+import com.example.model.MedicalAppointment
+import com.example.model.MedicalDocumentCategory
+import com.example.model.MedicalDocumentEntry
+import com.example.model.MedicationEntry
+import com.example.model.MedicationReminder
+import com.example.model.MoodState
+import com.example.model.PainLocation
+import com.example.model.ReliefLevel
+import com.example.model.ThemePreference
+import com.example.reminders.ReminderScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class EndoCareUiState(
+    val isLoading: Boolean = true,
+    val today: EndoDate = EndoDate.today(),
+    val selectedDate: EndoDate = EndoDate.today(),
+    val visibleMonth: EndoDate = EndoDate.today().firstDayOfMonth(),
+    val dailyLogs: Map<String, DailyLog> = emptyMap(),
+    val reminders: List<MedicationReminder> = emptyList(),
+    val appointments: List<MedicalAppointment> = emptyList(),
+    val medicalDocuments: List<MedicalDocumentEntry> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+    val isUnlocked: Boolean = false,
+    val lockInitialized: Boolean = false,
+    val pinError: String? = null,
+    val statusMessage: String? = null,
+    val wellnessAiState: WellnessAiUiState = WellnessAiUiState.Idle,
+    val aiRecipeState: AiRecipeUiState = AiRecipeUiState.Idle,
+    val showRomanticSurprise: Boolean = false,
+    val showHardDayMode: Boolean = false
+) {
+    val selectedLog: DailyLog
+        get() = dailyLogs[selectedDate.isoString] ?: DailyLog(dateIso = selectedDate.isoString)
+
+    val todayLog: DailyLog
+        get() = dailyLogs[today.isoString] ?: DailyLog(dateIso = today.isoString)
+
+    val cycleInsights: CycleInsights
+        get() = CycleAnalyticsEngine.computeCycleInsights(dailyLogs, today)
+
+    val monthlyPainStats: List<MonthlyPainStat>
+        get() = CycleAnalyticsEngine.computeMonthlyPainStats(dailyLogs, today, monthsCount = 6)
+
+    val threeMonthReport: ClinicalReportData
+        get() = CycleAnalyticsEngine.buildThreeMonthClinicalReport(
+            logs = dailyLogs,
+            patientAlias = settings.patientAlias,
+            today = today
+        )
+
+    val foodTriggerInsights: List<FoodTriggerInsight>
+        get() = NutritionCatalog.extractTriggerInsights(dailyLogs)
+
+    val consultationQuestions: List<String>
+        get() = ConsultationQuestionsEngine.generateQuestions(dailyLogs, today)
+}
+
+class EndoCareViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = EndoCareRepository(application.applicationContext)
+    private val wellnessAiAssistant by lazy { WellnessAiAssistant() }
+    private val aiRecipeGenerator by lazy { AiRecipeGenerator() }
+
+    private val selectedDateFlow = MutableStateFlow(EndoDate.today())
+    private val visibleMonthFlow = MutableStateFlow(EndoDate.today().firstDayOfMonth())
+    private val isUnlockedFlow = MutableStateFlow(false)
+    private val lockInitializedFlow = MutableStateFlow(false)
+    private val pinErrorFlow = MutableStateFlow<String?>(null)
+    private val statusMessageFlow = MutableStateFlow<String?>(null)
+    private val wellnessAiStateFlow = MutableStateFlow<WellnessAiUiState>(WellnessAiUiState.Idle)
+    private val aiRecipeStateFlow = MutableStateFlow<AiRecipeUiState>(AiRecipeUiState.Idle)
+    private val showRomanticSurpriseFlow = MutableStateFlow(false)
+    private val showHardDayModeFlow = MutableStateFlow(false)
+
+    private var aiJob: Job? = null
+    private var aiRecipeJob: Job? = null
+
+    private data class NavLockState(
+        val selectedDate: EndoDate,
+        val visibleMonth: EndoDate,
+        val isUnlocked: Boolean,
+        val lockInitialized: Boolean,
+        val pinError: String?,
+        val statusMessage: String?,
+        val wellnessAiState: WellnessAiUiState,
+        val aiRecipeState: AiRecipeUiState,
+        val showRomanticSurprise: Boolean,
+        val showHardDayMode: Boolean
+    )
+
+    private val localUiFlow = combine(
+        selectedDateFlow,
+        visibleMonthFlow,
+        isUnlockedFlow,
+        lockInitializedFlow,
+        pinErrorFlow,
+        statusMessageFlow,
+        wellnessAiStateFlow,
+        aiRecipeStateFlow,
+        showRomanticSurpriseFlow,
+        showHardDayModeFlow
+    ) { values ->
+        NavLockState(
+            selectedDate = values[0] as EndoDate,
+            visibleMonth = values[1] as EndoDate,
+            isUnlocked = values[2] as Boolean,
+            lockInitialized = values[3] as Boolean,
+            pinError = values[4] as String?,
+            statusMessage = values[5] as String?,
+            wellnessAiState = values[6] as WellnessAiUiState,
+            aiRecipeState = values[7] as AiRecipeUiState,
+            showRomanticSurprise = values[8] as Boolean,
+            showHardDayMode = values[9] as Boolean
+        )
+    }
+
+    private val repoMedicalFlow = combine(
+        repository.remindersFlow,
+        repository.appointmentsFlow,
+        repository.medicalDocumentsFlow
+    ) { reminders, appointments, docs ->
+        Triple(
+            reminders,
+            appointments.sortedWith(compareBy({ it.dateIso }, { it.hour }, { it.minute })),
+            docs.sortedByDescending { it.dateIso }
+        )
+    }
+
+    val uiState: StateFlow<EndoCareUiState> = combine(
+        repository.dailyLogsFlow,
+        repoMedicalFlow,
+        repository.settingsFlow,
+        localUiFlow
+    ) { logs, medicalData, settings, navLock ->
+        val unlocked = if (!navLock.lockInitialized) {
+            !settings.isSecurityConfigured
+        } else {
+            navLock.isUnlocked
+        }
+        EndoCareUiState(
+            isLoading = false,
+            today = EndoDate.today(),
+            selectedDate = navLock.selectedDate,
+            visibleMonth = navLock.visibleMonth,
+            dailyLogs = logs,
+            reminders = medicalData.first,
+            appointments = medicalData.second,
+            medicalDocuments = medicalData.third,
+            settings = settings,
+            isUnlocked = unlocked,
+            lockInitialized = true,
+            pinError = navLock.pinError,
+            statusMessage = navLock.statusMessage,
+            wellnessAiState = navLock.wellnessAiState,
+            aiRecipeState = navLock.aiRecipeState,
+            showRomanticSurprise = navLock.showRomanticSurprise,
+            showHardDayMode = navLock.showHardDayMode
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = EndoCareUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            val settings = repository.settingsFlow.first()
+            isUnlockedFlow.value = !settings.isSecurityConfigured
+            lockInitializedFlow.value = true
+        }
+    }
+
+    fun selectDate(date: EndoDate) {
+        selectedDateFlow.value = date
+        if (date.yearMonthKey() != visibleMonthFlow.value.yearMonthKey()) {
+            visibleMonthFlow.value = date.firstDayOfMonth()
+        }
+    }
+
+    fun changeVisibleMonth(deltaMonths: Int) {
+        visibleMonthFlow.value = visibleMonthFlow.value.plusMonths(deltaMonths).firstDayOfMonth()
+    }
+
+    fun jumpToToday() {
+        val today = EndoDate.today()
+        selectedDateFlow.value = today
+        visibleMonthFlow.value = today.firstDayOfMonth()
+    }
+
+    fun updateSelectedLog(transform: (DailyLog) -> DailyLog) {
+        val current = uiState.value.selectedLog
+        val updated = transform(current)
+        viewModelScope.launch {
+            repository.saveDailyLog(updated)
+        }
+    }
+
+    fun togglePeriodStart() {
+        updateSelectedLog { log ->
+            val nextStart = !log.isPeriodStart
+            val nextFlow = if (nextStart && log.flowIntensity == FlowIntensity.NONE) {
+                FlowIntensity.MODERATE
+            } else {
+                log.flowIntensity
+            }
+            log.copy(
+                isPeriodStart = nextStart,
+                isPeriodEnd = if (nextStart) false else log.isPeriodEnd,
+                flowIntensity = nextFlow
+            )
+        }
+    }
+
+    fun togglePeriodEnd() {
+        updateSelectedLog { log ->
+            val nextEnd = !log.isPeriodEnd
+            val nextFlow = if (nextEnd && log.flowIntensity == FlowIntensity.NONE) {
+                FlowIntensity.SPOTTING
+            } else {
+                log.flowIntensity
+            }
+            log.copy(
+                isPeriodEnd = nextEnd,
+                isPeriodStart = if (nextEnd) false else log.isPeriodStart,
+                flowIntensity = nextFlow
+            )
+        }
+    }
+
+    fun setFlowIntensity(flow: FlowIntensity) {
+        updateSelectedLog { log ->
+            log.copy(
+                flowIntensity = flow,
+                isPeriodStart = if (flow == FlowIntensity.NONE) false else log.isPeriodStart,
+                isPeriodEnd = if (flow == FlowIntensity.NONE) false else log.isPeriodEnd
+            )
+        }
+    }
+
+    fun setPainLevel(level: Int) {
+        updateSelectedLog { it.copy(painLevel = level.coerceIn(0, 10)) }
+    }
+
+    fun togglePainLocation(location: PainLocation) {
+        updateSelectedLog { log ->
+            val next = if (location in log.painLocations) {
+                log.painLocations - location
+            } else {
+                log.painLocations + location
+            }
+            log.copy(painLocations = next)
+        }
+    }
+
+    fun setEndoBelly(level: EndoBellyLevel) {
+        updateSelectedLog { it.copy(endoBelly = level) }
+    }
+
+    fun setFatigueLevel(level: Int) {
+        updateSelectedLog { it.copy(fatigueLevel = level.coerceIn(0, 5)) }
+    }
+
+    fun toggleMood(mood: MoodState) {
+        updateSelectedLog { log ->
+            log.copy(mood = if (log.mood == mood) null else mood)
+        }
+    }
+
+    fun adjustWaterGlasses(delta: Int) {
+        updateSelectedLog { log ->
+            log.copy(waterGlasses = (log.waterGlasses + delta).coerceIn(0, 30))
+        }
+    }
+
+    fun adjustCalmingInfusions(delta: Int) {
+        updateSelectedLog { log ->
+            log.copy(calmingInfusions = (log.calmingInfusions + delta).coerceIn(0, 20))
+        }
+    }
+
+    fun setSleepQuality(level: Int) {
+        updateSelectedLog { log ->
+            log.copy(sleepQuality = if (log.sleepQuality == level) 0 else level.coerceIn(1, 5))
+        }
+    }
+
+    fun setEnergyLevel(level: Int) {
+        updateSelectedLog { log ->
+            log.copy(energyLevel = if (log.energyLevel == level) 0 else level.coerceIn(1, 5))
+        }
+    }
+
+    fun setNotes(notes: String) {
+        updateSelectedLog { it.copy(notes = notes) }
+    }
+
+    fun addMedication(
+        name: String,
+        doseOrNote: String,
+        timeText: String,
+        relief: ReliefLevel,
+        isNonPharmacological: Boolean
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val dateIso = uiState.value.selectedDate.isoString
+        val entry = MedicationEntry(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            doseOrNote = doseOrNote.trim(),
+            timeText = timeText.trim(),
+            relief = relief,
+            isNonPharmacological = isNonPharmacological
+        )
+        viewModelScope.launch {
+            repository.addMedicationToDate(dateIso, entry)
+            statusMessageFlow.value = "Registro de alivio guardado"
+        }
+    }
+
+    fun removeMedication(medicationId: String) {
+        val dateIso = uiState.value.selectedDate.isoString
+        viewModelScope.launch {
+            repository.removeMedicationFromDate(dateIso, medicationId)
+        }
+    }
+
+    fun addFoodLog(
+        name: String,
+        mealTime: MealTime,
+        reaction: DigestiveReaction,
+        note: String
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val dateIso = uiState.value.selectedDate.isoString
+        val entry = FoodLogEntry(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            mealTime = mealTime,
+            reaction = reaction,
+            note = note.trim()
+        )
+        viewModelScope.launch {
+            repository.addFoodLogToDate(dateIso, entry)
+            statusMessageFlow.value = "Comida registrada localmente"
+        }
+    }
+
+    fun removeFoodLog(foodId: String) {
+        val dateIso = uiState.value.selectedDate.isoString
+        viewModelScope.launch {
+            repository.removeFoodLogFromDate(dateIso, foodId)
+        }
+    }
+
+    fun addReminder(title: String, hour: Int, minute: Int) {
+        val cleanTitle = title.trim().ifEmpty { "Tomar medicación o medida de alivio" }
+        val newReminder = MedicationReminder(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle,
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            enabled = true
+        )
+        viewModelScope.launch {
+            val nextList = uiState.value.reminders + newReminder
+            repository.saveReminders(nextList)
+            ReminderScheduler.syncAll(getApplication(), nextList)
+            statusMessageFlow.value = "Recordatorio diario programado"
+        }
+    }
+
+    fun toggleReminder(reminderId: String) {
+        viewModelScope.launch {
+            val nextList = uiState.value.reminders.map {
+                if (it.id == reminderId) it.copy(enabled = !it.enabled) else it
+            }
+            repository.saveReminders(nextList)
+            ReminderScheduler.syncAll(getApplication(), nextList)
+        }
+    }
+
+    fun deleteReminder(reminderId: String) {
+        viewModelScope.launch {
+            val nextList = uiState.value.reminders.filterNot { it.id == reminderId }
+            repository.saveReminders(nextList)
+            ReminderScheduler.cancelSingle(getApplication(), reminderId)
+            ReminderScheduler.syncAll(getApplication(), nextList)
+        }
+    }
+
+    fun addAppointment(
+        title: String,
+        dateIso: String,
+        hour: Int,
+        minute: Int,
+        leadMinutes: Int,
+        notes: String
+    ) {
+        val cleanTitle = title.trim().ifEmpty { "Consulta ginecológica" }
+        val appt = MedicalAppointment(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle,
+            dateIso = dateIso,
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            leadMinutes = leadMinutes,
+            notes = notes.trim(),
+            reminderEnabled = true
+        )
+        viewModelScope.launch {
+            val nextList = uiState.value.appointments + appt
+            repository.saveAppointments(nextList)
+            ReminderScheduler.syncAllAppointments(getApplication(), nextList)
+            statusMessageFlow.value = "Cita médica agendada con recordatorio"
+        }
+    }
+
+    fun toggleAppointmentReminder(appointmentId: String) {
+        viewModelScope.launch {
+            val nextList = uiState.value.appointments.map {
+                if (it.id == appointmentId) it.copy(reminderEnabled = !it.reminderEnabled) else it
+            }
+            repository.saveAppointments(nextList)
+            ReminderScheduler.syncAllAppointments(getApplication(), nextList)
+        }
+    }
+
+    fun deleteAppointment(appointmentId: String) {
+        viewModelScope.launch {
+            val nextList = uiState.value.appointments.filterNot { it.id == appointmentId }
+            repository.saveAppointments(nextList)
+            ReminderScheduler.cancelAppointment(getApplication(), appointmentId)
+        }
+    }
+
+    fun addMedicalDocument(
+        title: String,
+        category: MedicalDocumentCategory,
+        dateIso: String,
+        sourceUri: Uri,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val docId = UUID.randomUUID().toString()
+                val (localFileName, mimeType) = withContext(Dispatchers.IO) {
+                    MedicalVaultStorage.importDocumentFromUri(getApplication(), sourceUri, docId)
+                }
+                val entry = MedicalDocumentEntry(
+                    id = docId,
+                    title = title.trim().ifEmpty { category.label },
+                    category = category,
+                    dateIso = dateIso,
+                    localFileName = localFileName,
+                    mimeType = mimeType,
+                    notes = notes.trim()
+                )
+                val nextList = (uiState.value.medicalDocuments + entry)
+                    .sortedByDescending { it.dateIso }
+                repository.saveMedicalDocuments(nextList)
+            }.onSuccess {
+                statusMessageFlow.value = "Estudio guardado en tu bóveda privada"
+            }.onFailure { err ->
+                statusMessageFlow.value = err.localizedMessage ?: "No se pudo adjuntar el documento"
+            }
+        }
+    }
+
+    fun deleteMedicalDocument(entry: MedicalDocumentEntry) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                MedicalVaultStorage.deleteLocalFile(getApplication(), entry.localFileName)
+            }
+            val nextList = uiState.value.medicalDocuments.filterNot { it.id == entry.id }
+            repository.saveMedicalDocuments(nextList)
+            statusMessageFlow.value = "Documento eliminado de la bóveda"
+        }
+    }
+
+    fun verifyVaultPin(inputPin: String): Boolean {
+        return EndoCareRepository.verifyPin(inputPin, uiState.value.settings.pinHash)
+    }
+
+    suspend fun exportFullBackupJson(): String =
+        withContext(Dispatchers.IO) {
+            repository.exportFullBackupJson(EndoDate.today().isoString)
+        }
+
+    fun restoreFullBackup(payload: BackupPayload) {
+        viewModelScope.launch {
+            repository.restoreFullBackup(payload)
+            ReminderScheduler.syncAll(getApplication(), payload.reminders)
+            ReminderScheduler.syncAllAppointments(getApplication(), payload.appointments)
+            statusMessageFlow.value =
+                "Historial restaurado (${payload.dailyLogs.size} días, ${payload.appointments.size} citas)"
+        }
+    }
+
+    fun requestTodayWellnessGuidance() {
+        aiJob?.cancel()
+        val todaySnapshot = uiState.value.todayLog
+        aiJob = viewModelScope.launch {
+            wellnessAiAssistant.streamTodayGuidance(todaySnapshot) { nextState ->
+                wellnessAiStateFlow.value = nextState
+            }
+        }
+    }
+
+    fun resetWellnessGuidance() {
+        aiJob?.cancel()
+        wellnessAiStateFlow.value = WellnessAiUiState.Idle
+    }
+
+    fun generateAntiInflammatoryRecipe(ingredientsInput: String) {
+        val clean = ingredientsInput.trim()
+        if (clean.isEmpty()) return
+        aiRecipeJob?.cancel()
+        val today = uiState.value.todayLog
+        val symptomHint = buildList {
+            if (today.painLevel >= 6) add("cólicos intensos")
+            if (today.endoBelly != EndoBellyLevel.NONE) add("inflamación abdominal (${today.endoBelly.label})")
+            if (today.fatigueLevel >= 4) add("fatiga alta")
+        }.joinToString(", ").ifBlank { null }
+
+        aiRecipeStateFlow.value = AiRecipeUiState.Loading
+        aiRecipeJob = viewModelScope.launch {
+            val result = aiRecipeGenerator.generateAntiInflammatoryRecipe(clean, symptomHint)
+            aiRecipeStateFlow.value = result.fold(
+                onSuccess = { AiRecipeUiState.Success(it) },
+                onFailure = { AiRecipeUiState.Error(it.message ?: "No se pudo generar la receta.") }
+            )
+        }
+    }
+
+    fun resetAiRecipe() {
+        aiRecipeJob?.cancel()
+        aiRecipeStateFlow.value = AiRecipeUiState.Idle
+    }
+
+    fun openHardDayMode() {
+        showHardDayModeFlow.value = true
+    }
+
+    fun closeHardDayMode() {
+        showHardDayModeFlow.value = false
+    }
+
+    fun setThemePreference(theme: ThemePreference) {
+        viewModelScope.launch {
+            repository.setThemePreference(theme)
+        }
+    }
+
+    fun updatePatientAlias(alias: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(patientAlias = alias) }
+        }
+    }
+
+    fun savePin(pin: String) {
+        viewModelScope.launch {
+            repository.setPinCode(pin)
+            isUnlockedFlow.value = true
+            statusMessageFlow.value = "Bloqueo con PIN activado localmente"
+        }
+    }
+
+    fun removePin() {
+        viewModelScope.launch {
+            repository.clearPinCode()
+            statusMessageFlow.value = "PIN eliminado"
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { settings ->
+                settings.copy(
+                    biometricEnabled = enabled,
+                    lockOnLaunch = enabled || settings.hasPinLock
+                )
+            }
+            statusMessageFlow.value = if (enabled) {
+                "Desbloqueo biométrico activado"
+            } else {
+                "Desbloqueo biométrico desactivado"
+            }
+        }
+    }
+
+    fun verifyPinAndUnlock(pin: String) {
+        if (com.example.ui.screens.isRomanticSecretCode(pin)) {
+            pinErrorFlow.value = null
+            showRomanticSurpriseFlow.value = true
+            return
+        }
+        val storedHash = uiState.value.settings.pinHash
+        if (EndoCareRepository.verifyPin(pin, storedHash)) {
+            pinErrorFlow.value = null
+            isUnlockedFlow.value = true
+        } else {
+            pinErrorFlow.value = "PIN incorrecto. Intenta de nuevo."
+        }
+    }
+
+    fun submitSpecialCode(code: String): Boolean {
+        return if (com.example.ui.screens.isRomanticSecretCode(code)) {
+            showRomanticSurpriseFlow.value = true
+            true
+        } else {
+            false
+        }
+    }
+
+    fun closeRomanticSurprise() {
+        showRomanticSurpriseFlow.value = false
+    }
+
+    fun unlockWithBiometrics() {
+        pinErrorFlow.value = null
+        isUnlockedFlow.value = true
+    }
+
+    fun lockNow() {
+        if (uiState.value.settings.isSecurityConfigured) {
+            isUnlockedFlow.value = false
+        }
+    }
+
+    fun clearPinError() {
+        pinErrorFlow.value = null
+    }
+
+    fun clearStatusMessage() {
+        statusMessageFlow.value = null
+    }
+
+    fun eraseAllLocalData() {
+        viewModelScope.launch {
+            uiState.value.reminders.forEach {
+                ReminderScheduler.cancelSingle(getApplication(), it.id)
+            }
+            uiState.value.appointments.forEach {
+                ReminderScheduler.cancelAppointment(getApplication(), it.id)
+            }
+            repository.clearAllLocalData()
+            wellnessAiStateFlow.value = WellnessAiUiState.Idle
+            isUnlockedFlow.value = true
+            statusMessageFlow.value = "Todos los datos locales fueron eliminados"
+        }
+    }
+}

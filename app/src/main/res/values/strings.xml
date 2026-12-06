@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">EndoCare</string>
+    <string name="notification_channel_name">Recordatorios de EndoCare</string>
+    <string name="notification_channel_desc">Recordatorios diarios privados de medicación y alivio</string>
+</resources>

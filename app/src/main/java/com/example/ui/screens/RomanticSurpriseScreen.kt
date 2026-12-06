@@ -1,0 +1,592 @@
+package com.example.ui.screens
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.CoralSecondary
+import com.example.ui.theme.LavenderPrimary
+import com.example.ui.theme.LetterCardBase
+import com.example.ui.theme.LetterLavenderGlow
+import com.example.ui.theme.LetterRoseGlow
+import com.example.ui.theme.LetterSignatureGoldCoral
+import com.example.ui.theme.SageTertiary
+import kotlin.math.PI
+import kotlin.math.sin
+
+// ============================================================================
+// PERSONALIZA AQUÍ TU DEDICATORIA Y MENSAJES SECRETOS (05/07/25)
+// ============================================================================
+object RomanticDedicationConfig {
+    const val SECRET_CODE_RAW = "050725"
+    const val DEDICATION_DATE_LABEL = "05 · 07 · 25"
+    const val DEDICATION_TITLE = "Para ti, con todo mi amor"
+    const val DEDICATION_BODY =
+        "Esta app fue creada pensando en ti, para acompañarte y cuidarte en cada paso. " +
+            "Sé que hay días en los que el dolor y el cansancio pesan más, pero nunca tienes " +
+            "que atravesarlos sola. Aquí estoy siempre para sostener tu mano, prepararte un té " +
+            "calentito y recordarte lo valiente, luminosa y amada que eres."
+    const val DEDICATION_SIGNATURE = "— N & K ❤️"
+    const val QUICK_ALERT_MESSAGE =
+        "💜 Aviso desde EndoCare: Hoy necesito un poquito de amor, descanso y tu compañía."
+}
+
+private data class CareCoupon(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val whatsappMessage: String,
+    val icon: ImageVector,
+    val accent: Color
+)
+
+private data class HeartParticle(
+    val xFraction: Float,
+    val startYFraction: Float,
+    val speedFactor: Float,
+    val sizeDp: Float,
+    val swayAmplitude: Float,
+    val phaseOffset: Float,
+    val isLavender: Boolean,
+    val alpha: Float
+)
+
+@Composable
+fun RomanticSurpriseScreen(
+    onClose: () -> Unit
+) {
+    BackHandler(onBack = onClose)
+
+    val context = LocalContext.current
+
+    val coupons = remember {
+        listOf(
+            CareCoupon(
+                id = "tea_heat",
+                title = "Vale por té calentito y compresa en cama",
+                subtitle = "Toca para canjear y enviar aviso inmediato",
+                whatsappMessage = "💜 Vale activado desde EndoCare: Hoy canjeo mi cupón por un té calentito y compresa en la cama, por favor ☕🔥",
+                icon = Icons.Outlined.LocalCafe,
+                accent = SageTertiary
+            ),
+            CareCoupon(
+                id = "craving",
+                title = "Vale por tu antojo favorito",
+                subtitle = "Lo que te haga sonreír hoy sin pensarlo dos veces",
+                whatsappMessage = "✨ Vale activado desde EndoCare: Hoy canjeo mi cupón por mi antojo favorito 💕",
+                icon = Icons.Rounded.AutoAwesome,
+                accent = LavenderPrimary
+            ),
+            CareCoupon(
+                id = "massage",
+                title = "Vale por masaje lumbar y descanso total",
+                subtitle = "Cero pendientes hoy: solo calma, calor y mimo",
+                whatsappMessage = "🌿 Vale activado desde EndoCare: Hoy necesito un masaje lumbar suave y descanso total 💆‍♀️💜",
+                icon = Icons.Outlined.Spa,
+                accent = LavenderPrimary
+            ),
+            CareCoupon(
+                id = "cuddle",
+                title = "Día difícil: necesito apapacho",
+                subtitle = "Un toque para avisar que hoy necesitas un abrazo extra",
+                whatsappMessage = "🫂 Aviso desde EndoCare: Hoy está siendo un día difícil y necesito mucho apapacho y compañía ❤️",
+                icon = Icons.Outlined.FavoriteBorder,
+                accent = CoralSecondary
+            )
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("romantic_surprise_screen"),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            FloatingHeartsBackground(modifier = Modifier.fillMaxSize())
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 640.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = CoralSecondary.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, CoralSecondary.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = CoralSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = RomanticDedicationConfig.DEDICATION_DATE_LABEL,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onClose,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("close_surprise_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Cerrar sorpresa"
+                                )
+                            }
+                        }
+                    }
+
+                    // Carta Dedicatoria Personalizada
+                    item {
+                        DedicationLetterCard()
+                    }
+
+                    // Cuponera de Cuidados
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Cuponera de Cuidados",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Toca cualquier vale para enviárselo directo por WhatsApp con un solo toque.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    items(coupons.size) { idx ->
+                        val coupon = coupons[idx]
+                        CareCouponCard(
+                            coupon = coupon,
+                            onRedeem = {
+                                sendWhatsAppOrShare(context, coupon.whatsappMessage)
+                            }
+                        )
+                    }
+
+                    // Botón rápido para avisar a su pareja
+                    item {
+                        Button(
+                            onClick = {
+                                sendWhatsAppOrShare(
+                                    context,
+                                    RomanticDedicationConfig.QUICK_ALERT_MESSAGE
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("quick_partner_alert_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CoralSecondary,
+                                contentColor = Color(0xFF2B0B0B)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Avisar rápido a mi pareja por WhatsApp",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DedicationLetterCard() {
+    val cardShape = RoundedCornerShape(24.dp)
+    val cardGradient = Brush.linearGradient(
+        colors = listOf(
+            LetterLavenderGlow,
+            LetterCardBase,
+            LetterRoseGlow
+        )
+    )
+    val borderGradient = Brush.linearGradient(
+        colors = listOf(
+            LavenderPrimary.copy(alpha = 0.72f),
+            CoralSecondary.copy(alpha = 0.72f)
+        )
+    )
+
+    val pulseTransition = rememberInfiniteTransition(label = "heart_glow")
+    val glowAlpha by pulseTransition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.56f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "heart_glow_alpha"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(brush = cardGradient)
+            .border(width = 1.5.dp, brush = borderGradient, shape = cardShape)
+            .testTag("dedication_letter_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 26.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Ícono de corazón brillante arriba
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                CoralSecondary.copy(alpha = glowAlpha),
+                                LavenderPrimary.copy(alpha = glowAlpha * 0.45f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = "Corazón brillante",
+                    tint = CoralSecondary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = RomanticDedicationConfig.DEDICATION_TITLE,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = MaterialTheme.colorScheme.onSurface.let {
+                    // Carta en fondo oscuro suave #1E1826 siempre mantiene texto claro legible
+                    Color(0xFFF7F0FB)
+                },
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = RomanticDedicationConfig.DEDICATION_BODY,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = 16.sp,
+                    lineHeight = 26.sp,
+                    letterSpacing = 0.2.sp
+                ),
+                color = Color(0xFFE5DCEE),
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(22.dp))
+
+            // Firma destacada en la parte inferior derecha con línea decorativa encima
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(1.5.dp)
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    LavenderPrimary.copy(alpha = 0.65f),
+                                    LetterSignatureGoldCoral
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = RomanticDedicationConfig.DEDICATION_SIGNATURE,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = FontFamily.Serif,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 21.sp,
+                        letterSpacing = 0.5.sp
+                    ),
+                    color = LetterSignatureGoldCoral,
+                    modifier = Modifier.testTag("dedication_signature")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CareCouponCard(
+    coupon: CareCoupon,
+    onRedeem: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onRedeem)
+            .testTag("care_coupon_${coupon.id}"),
+        shape = RoundedCornerShape(20.dp),
+        color = coupon.accent.copy(alpha = 0.13f),
+        border = BorderStroke(1.2.dp, coupon.accent.copy(alpha = 0.50f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = coupon.accent.copy(alpha = 0.22f)
+            ) {
+                Icon(
+                    imageVector = coupon.icon,
+                    contentDescription = null,
+                    tint = coupon.accent,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = coupon.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = coupon.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Text(
+                    text = "Canjear",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = coupon.accent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingHeartsBackground(modifier: Modifier = Modifier) {
+    val particles = remember {
+        listOf(
+            HeartParticle(0.12f, 0.92f, 1.0f, 18f, 14f, 0.0f, true, 0.32f),
+            HeartParticle(0.28f, 0.65f, 0.8f, 14f, 10f, 1.3f, false, 0.28f),
+            HeartParticle(0.45f, 0.82f, 1.15f, 22f, 16f, 2.1f, true, 0.26f),
+            HeartParticle(0.64f, 0.50f, 0.9f, 15f, 12f, 0.7f, false, 0.30f),
+            HeartParticle(0.78f, 0.88f, 1.05f, 20f, 15f, 3.0f, false, 0.34f),
+            HeartParticle(0.90f, 0.40f, 0.75f, 13f, 9f, 1.9f, true, 0.25f),
+            HeartParticle(0.18f, 0.25f, 0.85f, 16f, 11f, 2.7f, false, 0.24f),
+            HeartParticle(0.55f, 0.15f, 0.95f, 14f, 13f, 0.4f, true, 0.28f)
+        )
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "hearts_transition")
+    val progress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hearts_progress"
+    )
+
+    Canvas(modifier = modifier) {
+        particles.forEach { p ->
+            val rawY = (p.startYFraction - progress * p.speedFactor) % 1f
+            val wrappedY = if (rawY < 0f) rawY + 1f else rawY
+            val yPx = wrappedY * size.height
+            val sway = sin((progress * 2f * PI + p.phaseOffset).toDouble()).toFloat() * p.swayAmplitude.dp.toPx()
+            val xPx = p.xFraction * size.width + sway
+            val heartSize = p.sizeDp.dp.toPx()
+
+            val edgeFade = when {
+                wrappedY < 0.12f -> wrappedY / 0.12f
+                wrappedY > 0.88f -> (1f - wrappedY) / 0.12f
+                else -> 1f
+            }
+            val color = (if (p.isLavender) LavenderPrimary else CoralSecondary)
+                .copy(alpha = p.alpha * edgeFade)
+
+            drawHeart(center = Offset(xPx, yPx), size = heartSize, color = color)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHeart(
+    center: Offset,
+    size: Float,
+    color: Color
+) {
+    val half = size / 2f
+    val path = Path().apply {
+        moveTo(center.x, center.y + half * 0.75f)
+        cubicTo(
+            center.x - size * 0.65f, center.y + half * 0.15f,
+            center.x - size * 0.55f, center.y - half * 0.65f,
+            center.x, center.y - half * 0.2f
+        )
+        cubicTo(
+            center.x + size * 0.55f, center.y - half * 0.65f,
+            center.x + size * 0.65f, center.y + half * 0.15f,
+            center.x, center.y + half * 0.75f
+        )
+        close()
+    }
+    drawPath(path = path, color = color)
+}
+
+fun isRomanticSecretCode(input: String): Boolean {
+    val normalized = input.filter { it.isDigit() }
+    return normalized == RomanticDedicationConfig.SECRET_CODE_RAW
+}
+
+private fun sendWhatsAppOrShare(context: Context, message: String) {
+    val whatsappIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        setPackage("com.whatsapp")
+        putExtra(Intent.EXTRA_TEXT, message)
+    }
+    try {
+        context.startActivity(whatsappIntent)
+    } catch (_: ActivityNotFoundException) {
+        val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        context.startActivity(
+            Intent.createChooser(fallbackIntent, "Enviar mensaje a tu pareja")
+        )
+    }
+}

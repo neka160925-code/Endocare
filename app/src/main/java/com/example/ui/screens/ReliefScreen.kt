@@ -1,0 +1,670 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.model.EndoDate
+import com.example.model.MedicationEntry
+import com.example.model.MedicationReminder
+import com.example.model.ReliefLevel
+import com.example.ui.EndoCareUiState
+import com.example.ui.components.EndoCard
+import com.example.ui.components.SectionTitleRow
+import com.example.ui.theme.LavenderPrimary
+import com.example.ui.theme.SageTertiary
+import java.util.Calendar
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ReliefScreen(
+    uiState: EndoCareUiState,
+    onSelectDate: (EndoDate) -> Unit,
+    onAddMedication: (String, String, String, ReliefLevel, Boolean) -> Unit,
+    onRemoveMedication: (String) -> Unit,
+    onAddReminder: (String, Int, Int) -> Unit,
+    onToggleReminder: (String) -> Unit,
+    onDeleteReminder: (String) -> Unit,
+    onOpenHardDayMode: () -> Unit
+) {
+    val context = LocalContext.current
+    val log = uiState.selectedLog
+
+    var showAddMedDialog by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+    var presetNonPharm by remember { mutableStateOf(false) }
+
+    var showAddReminderDialog by remember { mutableStateOf(false) }
+    var notificationDeniedHint by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            notificationDeniedHint = false
+            showAddReminderDialog = true
+        } else {
+            notificationDeniedHint = true
+        }
+    }
+
+    fun requestNotificationAndOpenReminderDialog() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                showAddReminderDialog = true
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            showAddReminderDialog = true
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("relief_screen"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            DateStepperHeader(
+                selectedDate = uiState.selectedDate,
+                today = uiState.today,
+                onPreviousDay = { onSelectDate(uiState.selectedDate.minusDays(1)) },
+                onNextDay = { onSelectDate(uiState.selectedDate.plusDays(1)) }
+            )
+        }
+
+        // Acceso rápido a Modo Día Difícil
+        item {
+            Button(
+                onClick = onOpenHardDayMode,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = com.example.ui.theme.CoralSecondary,
+                    contentColor = androidx.compose.ui.graphics.Color(0xFF2B0B0B)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("relief_hard_day_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SelfImprovement,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Modo Día Difícil · Calor, Respiración y Apoyo")
+            }
+        }
+
+        // Quick Add Section
+        item {
+            EndoCard {
+                SectionTitleRow(
+                    title = "Medicación y Medidas de Alivio",
+                    subtitle = "Registra qué tomaste o hiciste y cuánto alivió el dolor",
+                    icon = Icons.Outlined.MedicalServices,
+                    iconTint = SageTertiary
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        presetName = ""
+                        presetNonPharm = false
+                        showAddMedDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("add_medication_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Registrar medicación o alivio")
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Acceso rápido",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val quickOptions = listOf(
+                    "Ibuprofeno" to false,
+                    "Naproxeno" to false,
+                    "Paracetamol" to false,
+                    "Buscapina" to false,
+                    "Bolsa térmica" to true,
+                    "TENS" to true,
+                    "Infusión caliente" to true,
+                    "Descanso / Yoga suave" to true
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickOptions.forEach { (label, isPhysical) ->
+                        AssistChip(
+                            onClick = {
+                                presetName = label
+                                presetNonPharm = isPhysical
+                                showAddMedDialog = true
+                            },
+                            label = { Text(label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isPhysical) {
+                                        Icons.Outlined.SelfImprovement
+                                    } else {
+                                        Icons.Outlined.MedicalServices
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Today's medication entries
+        item {
+            EndoCard {
+                SectionTitleRow(
+                    title = "Registros del día (${log.medications.size})",
+                    subtitle = "Historial de tomas y respuesta al alivio",
+                    icon = Icons.Outlined.SelfImprovement,
+                    iconTint = LavenderPrimary
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (log.medications.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MedicalServices,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Aún no hay medicación ni medidas registradas para este día.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        log.medications.forEach { med ->
+                            MedicationEntryRow(
+                                entry = med,
+                                onDelete = { onRemoveMedication(med.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local Reminders Section
+        item {
+            EndoCard {
+                SectionTitleRow(
+                    title = "Recordatorios Diarios Locales",
+                    subtitle = "Alarmas privadas en tu dispositivo (sin conexión)",
+                    icon = Icons.Outlined.NotificationsActive,
+                    iconTint = LavenderPrimary,
+                    trailing = {
+                        OutlinedButton(
+                            onClick = { requestNotificationAndOpenReminderDialog() },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_reminder_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nuevo")
+                        }
+                    }
+                )
+
+                if (notificationDeniedHint) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(
+                            text = "Para mostrarte recordatorios diarios, activa el permiso de notificaciones en los ajustes de la app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (uiState.reminders.isEmpty()) {
+                    Text(
+                        text = "Programa recordatorios discretos para tus analgésicos, tratamiento hormonal o sesiones de calor.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        uiState.reminders.forEach { reminder ->
+                            ReminderRow(
+                                reminder = reminder,
+                                onToggle = { onToggleReminder(reminder.id) },
+                                onDelete = { onDeleteReminder(reminder.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Movimiento Suave: 6 posturas de relajación lumbar y pélvica con temporizador de 45s
+        item {
+            GentleMovementSection()
+        }
+
+        item { Spacer(modifier = Modifier.height(12.dp)) }
+    }
+
+    if (showAddMedDialog) {
+        AddMedicationDialog(
+            initialName = presetName,
+            initialNonPharm = presetNonPharm,
+            onDismiss = { showAddMedDialog = false },
+            onSave = { name, dose, timeText, relief, isNonPharm ->
+                onAddMedication(name, dose, timeText, relief, isNonPharm)
+                showAddMedDialog = false
+            }
+        )
+    }
+
+    if (showAddReminderDialog) {
+        AddReminderDialog(
+            onDismiss = { showAddReminderDialog = false },
+            onSave = { title, hour, minute ->
+                onAddReminder(title, hour, minute)
+                showAddReminderDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun MedicationEntryRow(
+    entry: MedicationEntry,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = entry.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (entry.timeText.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = entry.timeText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (entry.doseOrNote.isNotBlank()) {
+                    Text(
+                        text = entry.doseOrNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    repeat(5) { idx ->
+                        Icon(
+                            imageVector = if (idx < entry.relief.score) {
+                                Icons.Rounded.Star
+                            } else {
+                                Icons.Rounded.StarBorder
+                            },
+                            contentDescription = null,
+                            tint = if (idx < entry.relief.score) {
+                                SageTertiary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = entry.relief.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Eliminar registro",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderRow(
+    reminder: MedicationReminder,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Alarm,
+                    contentDescription = null,
+                    tint = if (reminder.enabled) LavenderPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = String.format(Locale.US, "%02d:%02d", reminder.hour, reminder.minute),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = reminder.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = reminder.enabled,
+                    onCheckedChange = { onToggle() }
+                )
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Eliminar recordatorio",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddMedicationDialog(
+    initialName: String,
+    initialNonPharm: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, ReliefLevel, Boolean) -> Unit
+) {
+    val nowCal = remember { Calendar.getInstance() }
+    val defaultTime = remember {
+        String.format(
+            Locale.US,
+            "%02d:%02d",
+            nowCal.get(Calendar.HOUR_OF_DAY),
+            nowCal.get(Calendar.MINUTE)
+        )
+    }
+
+    var name by remember { mutableStateOf(initialName) }
+    var doseOrNote by remember { mutableStateOf("") }
+    var timeText by remember { mutableStateOf(defaultTime) }
+    var relief by remember { mutableStateOf(ReliefLevel.GOOD) }
+    var isNonPharm by remember { mutableStateOf(initialNonPharm) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Registrar alivio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isNonPharm,
+                        onClick = { isNonPharm = false },
+                        label = { Text("Medicación") }
+                    )
+                    FilterChip(
+                        selected = isNonPharm,
+                        onClick = { isNonPharm = true },
+                        label = { Text("Medida física") }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre (ej. Ibuprofeno, Bolsa térmica)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("med_name_input")
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = doseOrNote,
+                        onValueChange = { doseOrNote = it },
+                        label = { Text("Dosis / duración") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it },
+                        label = { Text("Hora") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+
+                Text(
+                    text = "¿Cuánto alivio sentiste?",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReliefLevel.entries.forEach { level ->
+                        FilterChip(
+                            selected = relief == level,
+                            onClick = { relief = level },
+                            label = { Text("${level.score} · ${level.label}") }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name, doseOrNote, timeText, relief, isNonPharm) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("confirm_save_med")
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddReminderDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, Int, Int) -> Unit
+) {
+    var title by remember { mutableStateOf("Medicación / Cuidado diario") }
+    val timeState = rememberTimePickerState(initialHour = 9, initialMinute = 0, is24Hour = true)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nuevo recordatorio diario") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Etiqueta discreta del aviso") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TimeInput(state = timeState)
+                Text(
+                    text = "En pantalla bloqueada el aviso se mostrará de forma privada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, timeState.hour, timeState.minute) },
+                modifier = Modifier.testTag("confirm_save_reminder")
+            ) {
+                Text("Programar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}

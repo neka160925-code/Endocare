@@ -1,0 +1,319 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Healing
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Healing
+import androidx.compose.material.icons.rounded.MedicalServices
+import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
+import com.example.ui.EndoCareUiState
+import com.example.ui.EndoCareViewModel
+import com.example.ui.screens.CycleScreen
+import com.example.ui.screens.HardDayModeScreen
+import com.example.ui.screens.LockScreen
+import com.example.ui.screens.NutritionScreen
+import com.example.ui.screens.ReliefScreen
+import com.example.ui.screens.ReportAndPrivacyScreen
+import com.example.ui.screens.RomanticSurpriseScreen
+import com.example.ui.screens.SymptomsScreen
+import com.example.ui.theme.EndoCareTheme
+
+private enum class EndoRoute(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    CYCLE("cycle", "Ciclo", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    SYMPTOMS("symptoms", "Síntomas", Icons.Rounded.Healing, Icons.Outlined.Healing),
+    NUTRITION("nutrition", "Nutrición", Icons.Rounded.Spa, Icons.Outlined.Spa),
+    RELIEF("relief", "Alivio", Icons.Rounded.MedicalServices, Icons.Outlined.MedicalServices),
+    REPORT("report", "Reporte", Icons.Rounded.Assessment, Icons.Outlined.Assessment)
+}
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Required before setContent, ViewModels, or any Firebase operation.
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: EndoCareViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            EndoCareTheme(themePreference = uiState.settings.themePreference) {
+                EndoCareAppRoot(
+                    uiState = uiState,
+                    viewModel = viewModel
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EndoCareAppRoot(
+    uiState: EndoCareUiState,
+    viewModel: EndoCareViewModel
+) {
+    if (uiState.showRomanticSurprise) {
+        RomanticSurpriseScreen(
+            onClose = viewModel::closeRomanticSurprise
+        )
+        return
+    }
+
+    if (uiState.showHardDayMode) {
+        HardDayModeScreen(
+            onClose = viewModel::closeHardDayMode
+        )
+        return
+    }
+
+    if (!uiState.isLoading && uiState.settings.isSecurityConfigured && !uiState.isUnlocked) {
+        LockScreen(
+            settings = uiState.settings,
+            pinError = uiState.pinError,
+            onVerifyPin = viewModel::verifyPinAndUnlock,
+            onBiometricSuccess = viewModel::unlockWithBiometrics,
+            onClearError = viewModel::clearPinError
+        )
+        return
+    }
+
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: EndoRoute.CYCLE.route
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    fun navigateTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        EndoRoute.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = dest.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag("nav_${dest.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        EndoRoute.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                modifier = Modifier.testTag("nav_rail_${dest.route}")
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = EndoRoute.CYCLE.route,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                    ) {
+                        composable(EndoRoute.CYCLE.route) {
+                            CycleScreen(
+                                uiState = uiState,
+                                onSelectDate = viewModel::selectDate,
+                                onChangeMonth = viewModel::changeVisibleMonth,
+                                onJumpToToday = viewModel::jumpToToday,
+                                onTogglePeriodStart = viewModel::togglePeriodStart,
+                                onTogglePeriodEnd = viewModel::togglePeriodEnd,
+                                onSetFlowIntensity = viewModel::setFlowIntensity,
+                                onNotesChange = viewModel::setNotes,
+                                onOpenSymptomsTab = { navigateTo(EndoRoute.SYMPTOMS.route) },
+                                onOpenHardDayMode = viewModel::openHardDayMode,
+                                onSubmitSpecialCode = viewModel::submitSpecialCode
+                            )
+                        }
+                        composable(EndoRoute.SYMPTOMS.route) {
+                            SymptomsScreen(
+                                uiState = uiState,
+                                onSelectDate = viewModel::selectDate,
+                                onSetPainLevel = viewModel::setPainLevel,
+                                onTogglePainLocation = viewModel::togglePainLocation,
+                                onSetEndoBelly = viewModel::setEndoBelly,
+                                onSetFatigueLevel = viewModel::setFatigueLevel,
+                                onToggleMood = viewModel::toggleMood,
+                                onAdjustWater = viewModel::adjustWaterGlasses,
+                                onAdjustInfusions = viewModel::adjustCalmingInfusions,
+                                onSetSleepQuality = viewModel::setSleepQuality,
+                                onSetEnergyLevel = viewModel::setEnergyLevel,
+                                onRequestWellnessGuidance = viewModel::requestTodayWellnessGuidance,
+                                onResetWellnessGuidance = viewModel::resetWellnessGuidance
+                            )
+                        }
+                        composable(EndoRoute.NUTRITION.route) {
+                            NutritionScreen(
+                                uiState = uiState,
+                                onSelectDate = viewModel::selectDate,
+                                onAddFoodLog = viewModel::addFoodLog,
+                                onRemoveFoodLog = viewModel::removeFoodLog,
+                                onGenerateAiRecipe = viewModel::generateAntiInflammatoryRecipe,
+                                onResetAiRecipe = viewModel::resetAiRecipe
+                            )
+                        }
+                        composable(EndoRoute.RELIEF.route) {
+                            ReliefScreen(
+                                uiState = uiState,
+                                onSelectDate = viewModel::selectDate,
+                                onAddMedication = viewModel::addMedication,
+                                onRemoveMedication = viewModel::removeMedication,
+                                onAddReminder = viewModel::addReminder,
+                                onToggleReminder = viewModel::toggleReminder,
+                                onDeleteReminder = viewModel::deleteReminder,
+                                onOpenHardDayMode = viewModel::openHardDayMode
+                            )
+                        }
+                        composable(EndoRoute.REPORT.route) {
+                            ReportAndPrivacyScreen(
+                                uiState = uiState,
+                                onAddAppointment = viewModel::addAppointment,
+                                onToggleAppointmentReminder = viewModel::toggleAppointmentReminder,
+                                onDeleteAppointment = viewModel::deleteAppointment,
+                                onVerifyVaultPin = viewModel::verifyVaultPin,
+                                onAddMedicalDocument = viewModel::addMedicalDocument,
+                                onDeleteMedicalDocument = viewModel::deleteMedicalDocument,
+                                onExportBackupJson = viewModel::exportFullBackupJson,
+                                onRestoreBackup = viewModel::restoreFullBackup,
+                                onSetTheme = viewModel::setThemePreference,
+                                onUpdatePatientAlias = viewModel::updatePatientAlias,
+                                onSavePin = viewModel::savePin,
+                                onRemovePin = viewModel::removePin,
+                                onSetBiometricEnabled = viewModel::setBiometricEnabled,
+                                onLockNow = viewModel::lockNow,
+                                onEraseAllData = viewModel::eraseAllLocalData
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
