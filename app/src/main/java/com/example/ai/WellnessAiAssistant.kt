@@ -51,10 +51,10 @@ class WellnessAiAssistant {
     private val systemPrompt = content {
         text(
             """
-            Eres el Acompañante de Bienestar de EndoCare, una guía cálida, serena y empática para personas que viven con endometriosis.
+            Eres el Acompañante de Bienestar personal de Karen dentro de EndoCare, una guía cálida, serena, cercana y empática diseñada para cuidarla en su día a día con endometriosis.
             Reglas estrictas:
-            1. Responde siempre en español cálido, respetuoso, claro y sin tecnicismos fríos.
-            2. Usa ÚNICAMENTE los síntomas registrados hoy que se te entregan en el mensaje; no asumas ni inventes datos ni pidas datos personales.
+            1. Dirígete siempre a Karen por su nombre ("Karen") con un tono cálido, afectuoso, respetuoso, claro y cercano, sin tecnicismos fríos.
+            2. Usa ÚNICAMENTE los síntomas registrados hoy que se te entregan en el mensaje; no asumas ni inventes datos ni pidas información personal adicional.
             3. Brinda consejos prácticos y reconfortantes de autocuidado para hoy organizados brevemente en:
                - Alimentación suave e infusiones calmantes
                - Calor local y alivio físico suave
@@ -117,9 +117,13 @@ class WellnessAiAssistant {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    fun buildTodaySymptomsPrompt(todayLog: DailyLog): String {
+    fun buildTodaySymptomsPrompt(
+        todayLog: DailyLog,
+        patientName: String = com.example.model.DEFAULT_PATIENT_NAME
+    ): String {
+        val cleanName = patientName.trim().ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
         val parts = mutableListOf<String>()
-        parts.add("Síntomas registrados hoy:")
+        parts.add("Hola, soy $cleanName. Estos son mis síntomas registrados hoy:")
         parts.add("- Nivel de dolor: ${todayLog.painLevel}/10")
         if (todayLog.painLocations.isNotEmpty()) {
             parts.add("- Zonas de dolor: ${todayLog.painLocations.joinToString { it.label }}")
@@ -145,16 +149,17 @@ class WellnessAiAssistant {
         } else {
             parts.add("- Menstruación hoy: no")
         }
-        parts.add("Por favor dame consejos prácticos y reconfortantes de autocuidado para hoy.")
+        parts.add("Por favor dirígete a mí como $cleanName con calidez y dame consejos prácticos y reconfortantes de autocuidado para hoy.")
         return parts.joinToString("\n")
     }
 
     suspend fun streamTodayGuidance(
         todayLog: DailyLog,
+        patientName: String = com.example.model.DEFAULT_PATIENT_NAME,
         onState: (WellnessAiUiState) -> Unit
     ) {
         onState(WellnessAiUiState.Loading)
-        val prompt = buildTodaySymptomsPrompt(todayLog)
+        val prompt = buildTodaySymptomsPrompt(todayLog, patientName)
         try {
             val fullText = runWithFallback { model ->
                 val accumulated = StringBuilder()

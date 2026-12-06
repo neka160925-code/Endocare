@@ -35,17 +35,26 @@ import com.example.model.MoodState
 import com.example.model.PainLocation
 import com.example.model.ReliefLevel
 import com.example.model.ThemePreference
+import android.app.DownloadManager
+import com.example.BuildConfig
+import com.example.model.DEFAULT_GITHUB_REPO
 import com.example.reminders.ReminderScheduler
+import com.example.update.ApkDownloadState
+import com.example.update.GitHubReleaseInfo
+import com.example.update.GitHubUpdateManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 data class EndoCareUiState(
@@ -65,8 +74,19 @@ data class EndoCareUiState(
     val wellnessAiState: WellnessAiUiState = WellnessAiUiState.Idle,
     val aiRecipeState: AiRecipeUiState = AiRecipeUiState.Idle,
     val showRomanticSurprise: Boolean = false,
-    val showHardDayMode: Boolean = false
+    val showHardDayMode: Boolean = false,
+    val availableUpdate: GitHubReleaseInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val isCheckingUpdates: Boolean = false,
+    val updateFeedback: String? = null,
+    val apkDownloadState: ApkDownloadState = ApkDownloadState.Idle
 ) {
+    val effectiveAppVersion: String
+        get() = GitHubUpdateManager.effectiveInstalledVersion(
+            currentVersionName = BuildConfig.VERSION_NAME,
+            savedInstalledVersion = settings.lastInstalledVersion
+        )
+
     val selectedLog: DailyLog
         get() = dailyLogs[selectedDate.isoString] ?: DailyLog(dateIso = selectedDate.isoString)
 
@@ -112,6 +132,19 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
 
     private var aiJob: Job? = null
     private var aiRecipeJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var apkDownloadJob: Job? = null
+    private var checkedOnLaunch = false
+
+    private data class UpdateUiState(
+        val availableUpdate: GitHubReleaseInfo? = null,
+        val showUpdateDialog: Boolean = false,
+        val isCheckingUpdates: Boolean = false,
+        val updateFeedback: String? = null,
+        val apkDownloadState: ApkDownloadState = ApkDownloadState.Idle
+    )
+
+    private val updateUiFlow = MutableStateFlow(UpdateUiState())
 
     private data class NavLockState(
         val selectedDate: EndoDate,
@@ -168,8 +201,9 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         repository.dailyLogsFlow,
         repoMedicalFlow,
         repository.settingsFlow,
-        localUiFlow
-    ) { logs, medicalData, settings, navLock ->
+        localUiFlow,
+        updateUiFlow
+    ) { logs, medicalData, settings, navLock, updateUi ->
         val unlocked = if (!navLock.lockInitialized) {
             !settings.isSecurityConfigured
         } else {
@@ -192,7 +226,12 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             wellnessAiState = navLock.wellnessAiState,
             aiRecipeState = navLock.aiRecipeState,
             showRomanticSurprise = navLock.showRomanticSurprise,
-            showHardDayMode = navLock.showHardDayMode
+            showHardDayMode = navLock.showHardDayMode,
+            availableUpdate = updateUi.availableUpdate,
+            showUpdateDialog = updateUi.showUpdateDialog,
+            isCheckingUpdates = updateUi.isCheckingUpdates,
+            updateFeedback = updateUi.updateFeedback,
+            apkDownloadState = updateUi.apkDownloadState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -205,6 +244,16 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             val settings = repository.settingsFlow.first()
             isUnlockedFlow.value = !settings.isSecurityConfigured
             lockInitializedFlow.value = true
+
+            if (settings.lastInstalledVersion.isBlank() ||
+                GitHubUpdateManager.compareVersions(BuildConfig.VERSION_NAME, settings.lastInstalledVersion) > 0
+            ) {
+                repository.updateSettings {
+                    it.copy(lastInstalledVersion = BuildConfig.VERSION_NAME)
+                }
+            }
+
+            checkForUpdates(manual = false)
         }
     }
 
@@ -538,9 +587,11 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
 
     fun requestTodayWellnessGuidance() {
         aiJob?.cancel()
-        val todaySnapshot = uiState.value.todayLog
+        val state = uiState.value
+        val todaySnapshot = state.todayLog
+        val patientName = state.settings.patientAlias.ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
         aiJob = viewModelScope.launch {
-            wellnessAiAssistant.streamTodayGuidance(todaySnapshot) { nextState ->
+            wellnessAiAssistant.streamTodayGuidance(todaySnapshot, patientName) { nextState ->
                 wellnessAiStateFlow.value = nextState
             }
         }
@@ -555,7 +606,9 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         val clean = ingredientsInput.trim()
         if (clean.isEmpty()) return
         aiRecipeJob?.cancel()
-        val today = uiState.value.todayLog
+        val state = uiState.value
+        val today = state.todayLog
+        val patientName = state.settings.patientAlias.ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
         val symptomHint = buildList {
             if (today.painLevel >= 6) add("cólicos intensos")
             if (today.endoBelly != EndoBellyLevel.NONE) add("inflamación abdominal (${today.endoBelly.label})")
@@ -564,7 +617,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
 
         aiRecipeStateFlow.value = AiRecipeUiState.Loading
         aiRecipeJob = viewModelScope.launch {
-            val result = aiRecipeGenerator.generateAntiInflammatoryRecipe(clean, symptomHint)
+            val result = aiRecipeGenerator.generateAntiInflammatoryRecipe(clean, symptomHint, patientName)
             aiRecipeStateFlow.value = result.fold(
                 onSuccess = { AiRecipeUiState.Success(it) },
                 onFailure = { AiRecipeUiState.Error(it.message ?: "No se pudo generar la receta.") }
@@ -673,6 +726,215 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
 
     fun clearStatusMessage() {
         statusMessageFlow.value = null
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (!manual && checkedOnLaunch) return
+        if (!manual) checkedOnLaunch = true
+
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            val settings = repository.settingsFlow.first()
+            if (!manual && GitHubUpdateManager.isPlaceholderRepo(settings.githubUpdateRepo)) {
+                return@launch
+            }
+
+            updateUiFlow.value = updateUiFlow.value.copy(
+                isCheckingUpdates = true,
+                updateFeedback = if (manual) null else updateUiFlow.value.updateFeedback
+            )
+
+            val result = withContext(Dispatchers.IO) {
+                GitHubUpdateManager.fetchLatestRelease(settings.githubUpdateRepo)
+            }
+
+            result.onSuccess { release ->
+                val isNewer = GitHubUpdateManager.isNewerThanInstalled(
+                    remoteTag = release.tagName,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    savedInstalledVersion = settings.lastInstalledVersion
+                )
+                if (isNewer) {
+                    updateUiFlow.value = UpdateUiState(
+                        availableUpdate = release,
+                        showUpdateDialog = true,
+                        isCheckingUpdates = false,
+                        updateFeedback = "Nueva versión disponible: ${release.tagName}",
+                        apkDownloadState = ApkDownloadState.Idle
+                    )
+                } else {
+                    val currentLabel = GitHubUpdateManager.effectiveInstalledVersion(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        savedInstalledVersion = settings.lastInstalledVersion
+                    )
+                    updateUiFlow.value = updateUiFlow.value.copy(
+                        availableUpdate = null,
+                        showUpdateDialog = false,
+                        isCheckingUpdates = false,
+                        updateFeedback = if (manual) {
+                            "Ya tienes la última versión disponible ($currentLabel)."
+                        } else {
+                            updateUiFlow.value.updateFeedback
+                        }
+                    )
+                    if (manual) {
+                        statusMessageFlow.value = "EndoCare está actualizado ($currentLabel)"
+                    }
+                }
+            }.onFailure { err ->
+                updateUiFlow.value = updateUiFlow.value.copy(
+                    isCheckingUpdates = false,
+                    updateFeedback = if (manual) {
+                        err.localizedMessage ?: "No se pudo consultar GitHub Releases."
+                    } else {
+                        updateUiFlow.value.updateFeedback
+                    }
+                )
+            }
+        }
+    }
+
+    fun updateGithubRepo(repoSlug: String) {
+        val clean = repoSlug.trim()
+            .removePrefix("https://github.com/")
+            .trim('/')
+            .ifBlank { DEFAULT_GITHUB_REPO }
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(githubUpdateRepo = clean) }
+            updateUiFlow.value = updateUiFlow.value.copy(updateFeedback = null)
+            statusMessageFlow.value = "Repositorio de actualizaciones guardado"
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (updateUiFlow.value.availableUpdate != null) {
+            updateUiFlow.value = updateUiFlow.value.copy(showUpdateDialog = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateUiFlow.value = updateUiFlow.value.copy(showUpdateDialog = false)
+    }
+
+    fun startApkUpdateDownload() {
+        val release = updateUiFlow.value.availableUpdate ?: return
+        apkDownloadJob?.cancel()
+        apkDownloadJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val downloadId = runCatching {
+                withContext(Dispatchers.IO) {
+                    GitHubUpdateManager.enqueueApkDownload(app, release)
+                }
+            }.getOrElse { err ->
+                updateUiFlow.value = updateUiFlow.value.copy(
+                    apkDownloadState = ApkDownloadState.Error(
+                        err.localizedMessage ?: "No se pudo iniciar la descarga."
+                    )
+                )
+                return@launch
+            }
+
+            updateUiFlow.value = updateUiFlow.value.copy(
+                apkDownloadState = ApkDownloadState.Downloading(
+                    progressPercent = 0,
+                    indeterminate = true,
+                    downloadId = downloadId
+                )
+            )
+
+            while (isActive) {
+                val snapshot = withContext(Dispatchers.IO) {
+                    GitHubUpdateManager.queryDownloadSnapshot(app, downloadId)
+                }
+                if (snapshot == null) {
+                    updateUiFlow.value = updateUiFlow.value.copy(
+                        apkDownloadState = ApkDownloadState.Error("La descarga fue cancelada.")
+                    )
+                    break
+                }
+
+                when (snapshot.status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        val file = GitHubUpdateManager.targetApkFile(app, release)
+                        if (!file.exists()) {
+                            updateUiFlow.value = updateUiFlow.value.copy(
+                                apkDownloadState = ApkDownloadState.Error(
+                                    "No se encontró el APK descargado en el dispositivo."
+                                )
+                            )
+                            break
+                        }
+                        val uri = GitHubUpdateManager.getFileProviderUri(app, file)
+                        if (GitHubUpdateManager.canRequestPackageInstalls(app)) {
+                            repository.updateSettings {
+                                it.copy(lastInstalledVersion = release.tagName)
+                            }
+                            updateUiFlow.value = updateUiFlow.value.copy(
+                                apkDownloadState = ApkDownloadState.ReadyToInstall(file.absolutePath, uri)
+                            )
+                        } else {
+                            updateUiFlow.value = updateUiFlow.value.copy(
+                                apkDownloadState = ApkDownloadState.NeedsInstallPermission(file.absolutePath, uri)
+                            )
+                        }
+                        break
+                    }
+                    DownloadManager.STATUS_FAILED -> {
+                        updateUiFlow.value = updateUiFlow.value.copy(
+                            apkDownloadState = ApkDownloadState.Error(
+                                "La descarga falló (código ${snapshot.reason}). Intenta de nuevo."
+                            )
+                        )
+                        break
+                    }
+                    else -> {
+                        updateUiFlow.value = updateUiFlow.value.copy(
+                            apkDownloadState = ApkDownloadState.Downloading(
+                                progressPercent = snapshot.progressPercent,
+                                indeterminate = snapshot.indeterminate,
+                                downloadId = downloadId
+                            )
+                        )
+                    }
+                }
+                delay(350)
+            }
+        }
+    }
+
+    fun recheckInstallPermissionAndInstall() {
+        val currentState = updateUiFlow.value.apkDownloadState
+        val path = when (currentState) {
+            is ApkDownloadState.NeedsInstallPermission -> currentState.filePath
+            is ApkDownloadState.ReadyToInstall -> currentState.filePath
+            else -> return
+        }
+        val app = getApplication<Application>()
+        val file = File(path)
+        if (!file.exists()) {
+            updateUiFlow.value = updateUiFlow.value.copy(
+                apkDownloadState = ApkDownloadState.Error("El archivo APK ya no está disponible; descárgalo de nuevo.")
+            )
+            return
+        }
+        val uri = GitHubUpdateManager.getFileProviderUri(app, file)
+        if (GitHubUpdateManager.canRequestPackageInstalls(app)) {
+            val releaseTag = updateUiFlow.value.availableUpdate?.tagName
+            if (!releaseTag.isNullOrBlank()) {
+                viewModelScope.launch {
+                    repository.updateSettings { it.copy(lastInstalledVersion = releaseTag) }
+                }
+            }
+            updateUiFlow.value = updateUiFlow.value.copy(
+                apkDownloadState = ApkDownloadState.ReadyToInstall(path, uri)
+            )
+        } else {
+            statusMessageFlow.value = "Activa 'Permitir desde esta fuente' para instalar el APK"
+        }
+    }
+
+    fun resetApkDownloadState() {
+        updateUiFlow.value = updateUiFlow.value.copy(apkDownloadState = ApkDownloadState.Idle)
     }
 
     fun eraseAllLocalData() {

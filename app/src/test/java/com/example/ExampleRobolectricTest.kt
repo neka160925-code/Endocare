@@ -423,4 +423,124 @@ class ExampleRobolectricTest {
         assertEquals(1, repo.appointmentsFlow.first().size)
         assertEquals(1, repo.medicalDocumentsFlow.first().size)
     }
+
+    @Test
+    fun `github updater compares tags against versionName and datastore lastInstalledVersion`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        assertTrue(com.example.update.GitHubUpdateManager.compareVersions("v1.0.2", "1.0") > 0)
+        assertTrue(com.example.update.GitHubUpdateManager.compareVersions("v1.0.10", "v1.0.2") > 0)
+        assertEquals(0, com.example.update.GitHubUpdateManager.compareVersions("v1.0.0", "1.0"))
+
+        // If DataStore has no newer installed tag yet, v1.0.2 is newer than 1.0
+        assertTrue(
+            com.example.update.GitHubUpdateManager.isNewerThanInstalled(
+                remoteTag = "v1.0.2",
+                currentVersionName = "1.0",
+                savedInstalledVersion = ""
+            )
+        )
+
+        // Persist v1.0.2 in DataStore -> avoids duplicate prompts even if BuildConfig.VERSION_NAME is 1.0
+        repo.updateSettings {
+            it.copy(
+                lastInstalledVersion = "v1.0.2",
+                githubUpdateRepo = "neka160925-code/endocare"
+            )
+        }
+        val storedSettings = repo.settingsFlow.first()
+        assertEquals("v1.0.2", storedSettings.lastInstalledVersion)
+        assertEquals("neka160925-code/endocare", storedSettings.githubUpdateRepo)
+
+        assertFalse(
+            com.example.update.GitHubUpdateManager.isNewerThanInstalled(
+                remoteTag = "v1.0.2",
+                currentVersionName = "1.0",
+                savedInstalledVersion = storedSettings.lastInstalledVersion
+            )
+        )
+        assertTrue(
+            com.example.update.GitHubUpdateManager.isNewerThanInstalled(
+                remoteTag = "v1.0.3",
+                currentVersionName = "1.0",
+                savedInstalledVersion = storedSettings.lastInstalledVersion
+            )
+        )
+    }
+
+    @Test
+    fun `github release json parser extracts app debug apk asset and fileprovider resolves it`() {
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.4",
+              "name": "EndoCare v1.0.4",
+              "body": "- Bóveda médica privada\n- Control de hidratación y sueño",
+              "published_at": "2026-12-06T20:00:00Z",
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "size": 18450000,
+                  "browser_download_url": "https://github.com/neka160925-code/endocare/releases/download/v1.0.4/app-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val release = com.example.update.GitHubUpdateManager.parseLatestReleaseJson(sampleJson)
+        assertNotNull(release)
+        assertEquals("v1.0.4", release?.tagName)
+        assertEquals("app-debug.apk", release?.apkFileName)
+        assertTrue(release?.notes?.contains("Bóveda médica") == true)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        runCatching {
+            val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            field.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
+
+        val apkFile = com.example.update.GitHubUpdateManager.targetApkFile(context, release!!)
+        apkFile.writeText("PK-dummy-apk")
+        val uri = com.example.update.GitHubUpdateManager.getFileProviderUri(context, apkFile)
+        assertNotNull(uri)
+        assertTrue(uri.toString().contains("EndoCare-v1.0.4.apk"))
+
+        val installIntent = com.example.update.GitHubUpdateManager.buildInstallApkIntent(uri)
+        assertEquals("application/vnd.android.package-archive", installIntent.type)
+    }
+
+    @Test
+    fun `karen personalization applies to greetings ai prompts settings and clinical report`() {
+        val defaults = com.example.model.AppSettings()
+        assertEquals("Karen", defaults.patientAlias)
+
+        val morning = com.example.ui.screens.buildPersonalizedGreeting(8)
+        val afternoon = com.example.ui.screens.buildPersonalizedGreeting(15)
+        val night = com.example.ui.screens.buildPersonalizedGreeting(22)
+        assertEquals("Buenos días, Karen 🌸", morning.title)
+        assertEquals("Buenas tardes, Karen 💜", afternoon.title)
+        assertEquals("Buenas noches, Karen ✨", night.title)
+        assertTrue(morning.motivation.isNotBlank())
+        assertTrue(afternoon.motivation.isNotBlank())
+        assertTrue(night.motivation.isNotBlank())
+
+        val wellnessPrompt = WellnessAiAssistant().buildTodaySymptomsPrompt(
+            DailyLog(dateIso = "2026-12-06", painLevel = 5)
+        )
+        assertTrue(wellnessPrompt.contains("Karen"))
+
+        val recipePrompt = com.example.ai.AiRecipeGenerator().buildRecipePrompt("calabacín, jengibre")
+        assertTrue(recipePrompt.contains("Karen"))
+
+        val report = CycleAnalyticsEngine.buildThreeMonthClinicalReport(
+            logs = emptyMap(),
+            patientAlias = "",
+            today = EndoDate(2026, 12, 6)
+        )
+        assertEquals("Karen", report.patientAlias)
+        assertTrue(ClinicalReportExporter.formatAsPlainText(report).contains("Paciente: Karen"))
+    }
 }

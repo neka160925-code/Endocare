@@ -72,7 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.CycleInsights
+import com.example.model.DEFAULT_PATIENT_NAME
 import com.example.model.DailyLog
+import java.util.Calendar
 import com.example.model.EndoDate
 import com.example.model.FlowIntensity
 import com.example.ui.EndoCareUiState
@@ -282,6 +284,32 @@ private fun SpecialCodeDialog(
     )
 }
 
+data class PersonalizedGreeting(
+    val title: String,
+    val motivation: String
+)
+
+fun buildPersonalizedGreeting(
+    hourOfDay: Int,
+    patientName: String = DEFAULT_PATIENT_NAME
+): PersonalizedGreeting {
+    val cleanName = patientName.trim().ifBlank { DEFAULT_PATIENT_NAME }
+    return when (hourOfDay) {
+        in 5..11 -> PersonalizedGreeting(
+            title = "Buenos días, $cleanName 🌸",
+            motivation = "Un día a la vez: mereces suavidad, calma y cuidado hoy."
+        )
+        in 12..18 -> PersonalizedGreeting(
+            title = "Buenas tardes, $cleanName 💜",
+            motivation = "Escucha tu ritmo hoy con paciencia, calor y mucho cariño."
+        )
+        else -> PersonalizedGreeting(
+            title = "Buenas noches, $cleanName ✨",
+            motivation = "Suelta las tensiones del día; descansar también es cuidarte."
+        )
+    }
+}
+
 @Composable
 private fun CycleHeroHeader(
     today: EndoDate,
@@ -291,6 +319,11 @@ private fun CycleHeroHeader(
 ) {
     var tapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
+    val greeting = remember(today, patientAlias) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        buildPersonalizedGreeting(hour, patientAlias)
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -326,13 +359,14 @@ private fun CycleHeroHeader(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
                     Text(
-                        text = if (patientAlias.isNotBlank()) "Hola, $patientAlias" else "EndoCare",
-                        style = MaterialTheme.typography.displaySmall,
+                        text = greeting.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
+                            .weight(1f)
                             .clickable {
                                 val now = System.currentTimeMillis()
                                 tapCount = if (now - lastTapTime <= 2000L) tapCount + 1 else 1
@@ -344,13 +378,20 @@ private fun CycleHeroHeader(
                             }
                             .testTag("cycle_hero_title")
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     OfflinePrivacyPill()
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = greeting.motivation,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LavenderPrimary
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = today.formattedSpanish(),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "EndoCare · ${today.formattedSpanish()}",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 

@@ -76,10 +76,10 @@ class AiRecipeGenerator {
     private val systemPrompt = content {
         text(
             """
-            Eres especialista en cocina antiinflamatoria suave para personas con endometriosis dentro de EndoCare.
+            Eres especialista en cocina antiinflamatoria suave y acompañante culinaria personal de Karen dentro de EndoCare.
             Reglas estrictas:
-            1. Responde siempre en español cálido y práctico.
-            2. Usa los 2 o 3 ingredientes disponibles que indique la usuaria como base principal y complementa únicamente con básicos suaves y fáciles (ej. aceite de oliva, jengibre, cúrcuma, sal marina, limón o agua/caldo suave).
+            1. Responde siempre en español cálido, cercano y alentador; menciona a Karen por su nombre ("Karen") con cariño en el campo 'benefit' para motivarla y cuidarla.
+            2. Usa los 2 o 3 ingredientes disponibles que indique Karen como base principal y complementa únicamente con básicos suaves y fáciles (ej. aceite de oliva, jengibre, cúrcuma, sal marina, limón o agua/caldo suave).
             3. Evita detonantes inflamatorios comunes (frituras pesadas, azúcar refinada, exceso de picante, alcohol o ultraprocesados).
             4. Prioriza preparaciones tibias o de fácil digestión ideales para días de cólicos, fatiga o 'endo belly'.
             5. Genera recetas realistas, rápidas (10 a 25 minutos) y con instrucciones claras paso a paso.
@@ -139,17 +139,22 @@ class AiRecipeGenerator {
         return withTimeout(RECIPE_FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    fun buildRecipePrompt(ingredientsInput: String, symptomHint: String? = null): String {
+    fun buildRecipePrompt(
+        ingredientsInput: String,
+        symptomHint: String? = null,
+        patientName: String = com.example.model.DEFAULT_PATIENT_NAME
+    ): String {
+        val cleanName = patientName.trim().ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
         val cleaned = ingredientsInput.trim()
         val hintLine = if (!symptomHint.isNullOrBlank()) {
-            "Síntoma principal de hoy a cuidar: $symptomHint.\n"
+            "Síntoma principal de hoy a cuidar para $cleanName: $symptomHint.\n"
         } else {
             ""
         }
         return """
-            Tengo disponibles estos ingredientes hoy: $cleaned.
+            Hola, soy $cleanName. Tengo disponibles estos ingredientes hoy: $cleaned.
             $hintLine
-            Sugiere una receta antiinflamatoria suave, reconfortante y fácil de digerir para endometriosis.
+            Sugiere una receta antiinflamatoria suave, reconfortante y fácil de digerir pensada especialmente para $cleanName, hablándole con cercanía y cariño.
         """.trimIndent()
     }
 
@@ -202,9 +207,10 @@ class AiRecipeGenerator {
 
     suspend fun generateAntiInflammatoryRecipe(
         ingredientsInput: String,
-        symptomHint: String? = null
+        symptomHint: String? = null,
+        patientName: String = com.example.model.DEFAULT_PATIENT_NAME
     ): Result<SoothingRecipeIdea> {
-        val prompt = buildRecipePrompt(ingredientsInput, symptomHint)
+        val prompt = buildRecipePrompt(ingredientsInput, symptomHint, patientName)
         return try {
             val jsonString = runWithFallback { model ->
                 val buffer = StringBuilder()

@@ -127,13 +127,15 @@ fun LockScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                val welcomeName = settings.patientAlias.trim().ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
                 Text(
-                    text = "EndoCare",
+                    text = "Hola, $welcomeName 💜",
                     style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Tu espacio privado está protegido",
+                    text = "EndoCare · Tu espacio privado está protegido",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

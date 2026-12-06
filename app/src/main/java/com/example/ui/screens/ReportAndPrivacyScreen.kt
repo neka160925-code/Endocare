@@ -94,6 +94,9 @@ fun ReportAndPrivacyScreen(
     onDeleteMedicalDocument: (MedicalDocumentEntry) -> Unit,
     onExportBackupJson: suspend () -> String,
     onRestoreBackup: (BackupPayload) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onUpdateGithubRepo: (String) -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onSetTheme: (ThemePreference) -> Unit,
     onUpdatePatientAlias: (String) -> Unit,
     onSavePin: (String) -> Unit,
@@ -451,6 +454,20 @@ fun ReportAndPrivacyScreen(
             BackupRestoreSection(
                 onExportBackupJson = onExportBackupJson,
                 onRestoreBackup = onRestoreBackup
+            )
+        }
+
+        // Actualizaciones desde GitHub Releases
+        item {
+            AppUpdateSettingsCard(
+                effectiveVersion = uiState.effectiveAppVersion,
+                githubRepo = uiState.settings.githubUpdateRepo,
+                isCheckingUpdates = uiState.isCheckingUpdates,
+                updateFeedback = uiState.updateFeedback,
+                availableUpdate = uiState.availableUpdate,
+                onCheckForUpdates = onCheckForUpdates,
+                onUpdateGithubRepo = onUpdateGithubRepo,
+                onOpenUpdateDialog = onOpenUpdateDialog
             )
         }
 

@@ -85,8 +85,8 @@ fun AiRecipeGeneratorSection(
         borderColor = LavenderPrimary.copy(alpha = 0.40f)
     ) {
         SectionTitleRow(
-            title = "Generador de Recetas con IA",
-            subtitle = "Escribe 2 o 3 ingredientes disponibles hoy y crea una comida suave en PDF",
+            title = "Recetas con IA para Karen",
+            subtitle = "Escribe 2 o 3 ingredientes que tengas hoy y crea una comida suave en PDF",
             icon = Icons.Rounded.AutoAwesome,
             iconTint = LavenderPrimary
         )

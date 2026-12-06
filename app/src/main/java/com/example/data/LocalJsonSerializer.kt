@@ -269,6 +269,8 @@ object LocalJsonSerializer {
         obj.put("lockOnLaunch", settings.lockOnLaunch)
         obj.put("patientAlias", settings.patientAlias)
         obj.put("onboardingSeen", settings.onboardingSeen)
+        obj.put("lastInstalledVersion", settings.lastInstalledVersion)
+        obj.put("githubUpdateRepo", settings.githubUpdateRepo)
         return obj.toString()
     }
 
@@ -277,6 +279,8 @@ object LocalJsonSerializer {
         return try {
             val obj = JSONObject(json)
             val pinHashRaw = obj.optString("pinHash", "")
+            val repoRaw = obj.optString("githubUpdateRepo", "").trim()
+            val aliasRaw = obj.optString("patientAlias", "").trim()
             AppSettings(
                 themePreference = enumValueOrDefault(
                     obj.optString("themePreference"),
@@ -285,8 +289,10 @@ object LocalJsonSerializer {
                 pinHash = pinHashRaw.ifBlank { null },
                 biometricEnabled = obj.optBoolean("biometricEnabled", false),
                 lockOnLaunch = obj.optBoolean("lockOnLaunch", false),
-                patientAlias = obj.optString("patientAlias", ""),
-                onboardingSeen = obj.optBoolean("onboardingSeen", false)
+                patientAlias = aliasRaw.ifBlank { com.example.model.DEFAULT_PATIENT_NAME },
+                onboardingSeen = obj.optBoolean("onboardingSeen", false),
+                lastInstalledVersion = obj.optString("lastInstalledVersion", ""),
+                githubUpdateRepo = repoRaw.ifBlank { com.example.model.DEFAULT_GITHUB_REPO }
             )
         } catch (_: Exception) {
             AppSettings()

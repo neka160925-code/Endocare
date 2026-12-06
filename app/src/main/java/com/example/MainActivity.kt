@@ -56,6 +56,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.ui.EndoCareUiState
 import com.example.ui.EndoCareViewModel
+import com.example.ui.screens.AppUpdateDialog
 import com.example.ui.screens.CycleScreen
 import com.example.ui.screens.HardDayModeScreen
 import com.example.ui.screens.LockScreen
@@ -302,6 +303,9 @@ private fun EndoCareAppRoot(
                                 onDeleteMedicalDocument = viewModel::deleteMedicalDocument,
                                 onExportBackupJson = viewModel::exportFullBackupJson,
                                 onRestoreBackup = viewModel::restoreFullBackup,
+                                onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                onUpdateGithubRepo = viewModel::updateGithubRepo,
+                                onOpenUpdateDialog = viewModel::openUpdateDialog,
                                 onSetTheme = viewModel::setThemePreference,
                                 onUpdatePatientAlias = viewModel::updatePatientAlias,
                                 onSavePin = viewModel::savePin,
@@ -315,5 +319,18 @@ private fun EndoCareAppRoot(
                 }
             }
         }
+    }
+
+    val pendingUpdate = uiState.availableUpdate
+    if (uiState.showUpdateDialog && pendingUpdate != null) {
+        AppUpdateDialog(
+            release = pendingUpdate,
+            currentVersion = uiState.effectiveAppVersion,
+            downloadState = uiState.apkDownloadState,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onStartDownload = viewModel::startApkUpdateDownload,
+            onRecheckPermissionAndInstall = viewModel::recheckInstallPermissionAndInstall,
+            onResetError = viewModel::resetApkDownloadState
+        )
     }
 }

@@ -330,7 +330,7 @@ object CycleAnalyticsEngine {
             generatedDate = today,
             periodStartDate = periodStart,
             periodEndDate = today,
-            patientAlias = patientAlias.trim(),
+            patientAlias = patientAlias.trim().ifBlank { com.example.model.DEFAULT_PATIENT_NAME },
             totalDaysLogged = filtered.size,
             bleedingDays = onlyLogs.count { it.hasBleeding },
             painDays = painEntries.size,

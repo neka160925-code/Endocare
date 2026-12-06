@@ -583,8 +583,8 @@ private fun WellnessAiCompanionCard(
         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     ) {
         SectionTitleRow(
-            title = "Acompañante de Bienestar IA",
-            subtitle = "Consejos reconfortantes basados solo en tus síntomas de hoy",
+            title = "Acompañante de Bienestar para Karen",
+            subtitle = "Consejos cálidos pensados para ti según tus síntomas de hoy",
             icon = Icons.Rounded.AutoAwesome,
             iconTint = LavenderPrimary
         )
@@ -639,7 +639,7 @@ private fun WellnessAiCompanionCard(
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = "Preparando sugerencias suaves para tu día...",
+                            text = "Preparando sugerencias suaves para ti, Karen...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }

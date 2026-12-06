@@ -150,13 +150,18 @@ data class MedicalAppointment(
     val reminderEnabled: Boolean = true
 )
 
+const val DEFAULT_GITHUB_REPO = "neka160925-code/NOMBRE_DE_TU_REPO"
+const val DEFAULT_PATIENT_NAME = "Karen"
+
 data class AppSettings(
     val themePreference: ThemePreference = ThemePreference.DARK,
     val pinHash: String? = null,
     val biometricEnabled: Boolean = false,
     val lockOnLaunch: Boolean = false,
-    val patientAlias: String = "",
-    val onboardingSeen: Boolean = false
+    val patientAlias: String = DEFAULT_PATIENT_NAME,
+    val onboardingSeen: Boolean = false,
+    val lastInstalledVersion: String = "",
+    val githubUpdateRepo: String = DEFAULT_GITHUB_REPO
 ) {
     val hasPinLock: Boolean get() = !pinHash.isNullOrBlank()
     val isSecurityConfigured: Boolean get() = lockOnLaunch && (hasPinLock || biometricEnabled)

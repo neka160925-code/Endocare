@@ -115,7 +115,7 @@ fun MedicalVaultSection(
 
     EndoCard {
         SectionTitleRow(
-            title = "Bóveda de Estudios y Recetas",
+            title = "Bóveda Médica de Karen",
             subtitle = "Ultrasonidos, análisis de laboratorio y recetas organizadas por fecha",
             icon = Icons.Outlined.FolderShared,
             iconTint = LavenderPrimary,
