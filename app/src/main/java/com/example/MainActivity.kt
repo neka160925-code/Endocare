@@ -304,7 +304,6 @@ private fun EndoCareAppRoot(
                                 onExportBackupJson = viewModel::exportFullBackupJson,
                                 onRestoreBackup = viewModel::restoreFullBackup,
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-                                onUpdateGithubRepo = viewModel::updateGithubRepo,
                                 onOpenUpdateDialog = viewModel::openUpdateDialog,
                                 onSetTheme = viewModel::setThemePreference,
                                 onUpdatePatientAlias = viewModel::updatePatientAlias,

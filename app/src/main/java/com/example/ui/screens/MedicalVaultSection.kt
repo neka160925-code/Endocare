@@ -6,9 +6,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,16 +25,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Add
@@ -57,9 +63,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.data.MedicalVaultStorage
 import com.example.model.EndoDate
 import com.example.model.MedicalDocumentCategory
@@ -75,15 +81,18 @@ import com.example.ui.theme.SageTertiary
 fun MedicalVaultSection(
     documents: List<MedicalDocumentEntry>,
     hasPinLock: Boolean,
+    biometricEnabled: Boolean,
     today: EndoDate,
     onVerifyPin: (String) -> Boolean,
     onAddDocument: (String, MedicalDocumentCategory, String, Uri, String) -> Unit,
     onDeleteDocument: (MedicalDocumentEntry) -> Unit
 ) {
     val context = LocalContext.current
-    var isVaultUnlocked by remember(hasPinLock) { mutableStateOf(!hasPinLock) }
+    val requiresUnlock = hasPinLock || biometricEnabled
+    var isVaultUnlocked by remember(requiresUnlock) { mutableStateOf(!requiresUnlock) }
     var pinAttempt by remember { mutableStateOf("") }
     var pinMismatch by remember { mutableStateOf(false) }
+    var vaultNotice by remember { mutableStateOf<String?>(null) }
 
     var selectedCategoryFilter by remember { mutableStateOf<MedicalDocumentCategory?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -91,10 +100,96 @@ fun MedicalVaultSection(
     var pendingSuggestedName by remember { mutableStateOf("") }
     var previewImageDoc by remember { mutableStateOf<MedicalDocumentEntry?>(null) }
 
+    val biometricAvailable = remember(context, biometricEnabled) {
+        if (!biometricEnabled) {
+            false
+        } else {
+            runCatching {
+                val activity = context.findFragmentActivity() ?: return@runCatching false
+                BiometricManager.from(activity).canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                ) == BiometricManager.BIOMETRIC_SUCCESS
+            }.getOrDefault(false)
+        }
+    }
+
+    fun tryVaultBiometricUnlock() {
+        val activity = context.findFragmentActivity()
+        if (activity == null) {
+            vaultNotice = if (hasPinLock) {
+                "Biometría no disponible aquí. Usa tu PIN numérico."
+            } else {
+                isVaultUnlocked = true
+                null
+            }
+            return
+        }
+        val canAuth = runCatching {
+            BiometricManager.from(activity).canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+        }.getOrDefault(BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE)
+
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            vaultNotice = if (hasPinLock) {
+                "Biometría no disponible. Ingresa tu PIN numérico abajo."
+            } else {
+                isVaultUnlocked = true
+                null
+            }
+            return
+        }
+
+        runCatching {
+            val executor = ContextCompat.getMainExecutor(activity)
+            val prompt = BiometricPrompt(
+                activity,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        isVaultUnlocked = true
+                        pinAttempt = ""
+                        pinMismatch = false
+                        vaultNotice = null
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (hasPinLock) {
+                            vaultNotice = "Usa tu PIN numérico de 4 dígitos para abrir la bóveda."
+                        }
+                    }
+                }
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Abrir Bóveda Médica")
+                .setSubtitle("Verifica tu identidad para ver estudios y recetas")
+                .setNegativeButtonText(if (hasPinLock) "Usar PIN" else "Cancelar")
+                .build()
+            prompt.authenticate(info)
+        }.onFailure {
+            vaultNotice = if (hasPinLock) {
+                "No se pudo abrir biometría. Usa tu PIN numérico."
+            } else {
+                isVaultUnlocked = true
+                null
+            }
+        }
+    }
+
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             pendingPickedUri = uri
             pendingSuggestedName = runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -120,11 +215,12 @@ fun MedicalVaultSection(
             icon = Icons.Outlined.FolderShared,
             iconTint = LavenderPrimary,
             trailing = {
-                if (hasPinLock && isVaultUnlocked) {
+                if (requiresUnlock && isVaultUnlocked) {
                     IconButton(
                         onClick = {
                             isVaultUnlocked = false
                             pinAttempt = ""
+                            pinMismatch = false
                         },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
@@ -139,7 +235,7 @@ fun MedicalVaultSection(
 
         Spacer(Modifier.height(12.dp))
 
-        if (hasPinLock && !isVaultUnlocked) {
+        if (requiresUnlock && !isVaultUnlocked) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,9 +246,13 @@ fun MedicalVaultSection(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Lock,
                             contentDescription = null,
@@ -161,63 +261,186 @@ fun MedicalVaultSection(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Bóveda protegida por el PIN de EndoCare",
+                            text = "Bóveda protegida",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+
                     Text(
-                        text = "Ingresa tu PIN para consultar, adjuntar o eliminar estudios médicos (${documents.size} guardados).",
+                        text = "Ingresa tu PIN numérico para consultar o adjuntar estudios médicos (${documents.size} guardados).",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = pinAttempt,
-                        onValueChange = {
-                            if (it.length <= 6 && it.all(Char::isDigit)) {
-                                pinAttempt = it
-                                pinMismatch = false
-                            }
-                        },
-                        label = { Text("PIN de acceso") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_pin_input")
-                    )
-                    if (pinMismatch) {
+
+                    if (!vaultNotice.isNullOrBlank()) {
                         Text(
-                            text = "PIN incorrecto. Verifica tu código.",
+                            text = vaultNotice.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = CoralSecondary
+                            color = LavenderPrimary,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Button(
-                        onClick = {
-                            if (onVerifyPin(pinAttempt)) {
-                                isVaultUnlocked = true
-                                pinAttempt = ""
-                                pinMismatch = false
-                            } else {
-                                pinMismatch = true
+
+                    if (hasPinLock) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val dotCount = pinAttempt.length.coerceAtLeast(4).coerceAtMost(6)
+                            repeat(dotCount) { idx ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (idx < pinAttempt.length) LavenderPrimary
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                )
                             }
-                        },
-                        enabled = pinAttempt.length >= 4,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("unlock_vault_button")
-                    ) {
-                        Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Desbloquear Bóveda")
+                        }
+
+                        if (pinMismatch) {
+                            Text(
+                                text = "PIN incorrecto. Verifica tu código.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CoralSecondary
+                            )
+                        }
+
+                        val keypadRows = listOf(
+                            listOf("1", "2", "3"),
+                            listOf("4", "5", "6"),
+                            listOf("7", "8", "9")
+                        )
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            keypadRows.forEach { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    row.forEach { digit ->
+                                        VaultPinKey(
+                                            label = digit,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                pinMismatch = false
+                                                if (pinAttempt.length < 6) {
+                                                    val next = pinAttempt + digit
+                                                    pinAttempt = next
+                                                    if (next.length >= 4 && onVerifyPin(next)) {
+                                                        isVaultUnlocked = true
+                                                        pinAttempt = ""
+                                                        pinMismatch = false
+                                                        vaultNotice = null
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable {
+                                            if (pinAttempt.isNotEmpty()) {
+                                                pinAttempt = pinAttempt.dropLast(1)
+                                                pinMismatch = false
+                                            }
+                                        },
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                                            contentDescription = "Borrar dígito"
+                                        )
+                                    }
+                                }
+
+                                VaultPinKey(
+                                    label = "0",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        pinMismatch = false
+                                        if (pinAttempt.length < 6) {
+                                            val next = pinAttempt + "0"
+                                            pinAttempt = next
+                                            if (next.length >= 4 && onVerifyPin(next)) {
+                                                isVaultUnlocked = true
+                                                pinAttempt = ""
+                                                pinMismatch = false
+                                                vaultNotice = null
+                                            }
+                                        }
+                                    }
+                                )
+
+                                Button(
+                                    onClick = {
+                                        if (onVerifyPin(pinAttempt)) {
+                                            isVaultUnlocked = true
+                                            pinAttempt = ""
+                                            pinMismatch = false
+                                            vaultNotice = null
+                                        } else {
+                                            pinMismatch = true
+                                        }
+                                    },
+                                    enabled = pinAttempt.length >= 4,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("unlock_vault_button")
+                                ) {
+                                    Text("Entrar")
+                                }
+                            }
+                        }
+                    }
+
+                    if (biometricAvailable) {
+                        OutlinedButton(
+                            onClick = { tryVaultBiometricUnlock() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("vault_biometric_button")
+                        ) {
+                            Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Desbloquear con biometría")
+                        }
+                    } else if (!hasPinLock) {
+                        Button(
+                            onClick = { isVaultUnlocked = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("unlock_vault_button")
+                        ) {
+                            Text("Abrir Bóveda")
+                        }
                     }
                 }
             }
         } else {
-            if (!hasPinLock) {
+            if (!requiresUnlock) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
@@ -233,9 +456,23 @@ fun MedicalVaultSection(
                 Spacer(Modifier.height(10.dp))
             }
 
+            if (!vaultNotice.isNullOrBlank()) {
+                Text(
+                    text = vaultNotice.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CoralSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
             Button(
                 onClick = {
-                    openDocumentLauncher.launch(arrayOf("application/pdf", "image/*"))
+                    vaultNotice = null
+                    runCatching {
+                        openDocumentLauncher.launch(arrayOf("application/pdf", "image/*"))
+                    }.onFailure {
+                        vaultNotice = "No se pudo abrir el selector de archivos en este dispositivo."
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -303,17 +540,21 @@ fun MedicalVaultSection(
                                 if (doc.mimeType.startsWith("image/", ignoreCase = true)) {
                                     previewImageDoc = doc
                                 } else {
-                                    val shareUri = MedicalVaultStorage.getShareableUri(context, doc.localFileName)
-                                    if (shareUri != null) {
-                                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(shareUri, doc.mimeType)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        runCatching {
+                                    runCatching {
+                                        val shareUri = MedicalVaultStorage.getShareableUri(context, doc.localFileName)
+                                        if (shareUri != null) {
+                                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(shareUri, doc.mimeType)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
                                             context.startActivity(
                                                 Intent.createChooser(viewIntent, "Abrir documento médico")
                                             )
+                                        } else {
+                                            vaultNotice = "No se encontró el archivo guardado en el dispositivo."
                                         }
+                                    }.onFailure {
+                                        vaultNotice = "No hay una app compatible para abrir este PDF."
                                     }
                                 }
                             },
@@ -346,19 +587,45 @@ fun MedicalVaultSection(
         MedicalImagePreviewDialog(
             doc = doc,
             onOpenExternal = {
-                val shareUri = MedicalVaultStorage.getShareableUri(context, doc.localFileName)
-                if (shareUri != null) {
-                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(shareUri, doc.mimeType)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching {
+                runCatching {
+                    val shareUri = MedicalVaultStorage.getShareableUri(context, doc.localFileName)
+                    if (shareUri != null) {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(shareUri, doc.mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
                         context.startActivity(Intent.createChooser(viewIntent, "Abrir imagen"))
                     }
                 }
             },
             onDismiss = { previewImageDoc = null }
         )
+    }
+}
+
+@Composable
+private fun VaultPinKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .testTag("vault_pin_key_$label"),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.small
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }
 

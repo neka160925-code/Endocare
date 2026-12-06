@@ -280,6 +280,11 @@ object LocalJsonSerializer {
             val obj = JSONObject(json)
             val pinHashRaw = obj.optString("pinHash", "")
             val repoRaw = obj.optString("githubUpdateRepo", "").trim()
+            val resolvedRepo = if (repoRaw.isBlank() || repoRaw.contains("NOMBRE_DE_TU_REPO", ignoreCase = true)) {
+                com.example.model.DEFAULT_GITHUB_REPO
+            } else {
+                com.example.model.DEFAULT_GITHUB_REPO
+            }
             val aliasRaw = obj.optString("patientAlias", "").trim()
             AppSettings(
                 themePreference = enumValueOrDefault(
@@ -292,7 +297,7 @@ object LocalJsonSerializer {
                 patientAlias = aliasRaw.ifBlank { com.example.model.DEFAULT_PATIENT_NAME },
                 onboardingSeen = obj.optBoolean("onboardingSeen", false),
                 lastInstalledVersion = obj.optString("lastInstalledVersion", ""),
-                githubUpdateRepo = repoRaw.ifBlank { com.example.model.DEFAULT_GITHUB_REPO }
+                githubUpdateRepo = resolvedRepo
             )
         } catch (_: Exception) {
             AppSettings()

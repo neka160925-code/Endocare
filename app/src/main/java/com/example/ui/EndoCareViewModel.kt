@@ -735,9 +735,6 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         updateCheckJob?.cancel()
         updateCheckJob = viewModelScope.launch {
             val settings = repository.settingsFlow.first()
-            if (!manual && GitHubUpdateManager.isPlaceholderRepo(settings.githubUpdateRepo)) {
-                return@launch
-            }
 
             updateUiFlow.value = updateUiFlow.value.copy(
                 isCheckingUpdates = true,
@@ -745,7 +742,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             )
 
             val result = withContext(Dispatchers.IO) {
-                GitHubUpdateManager.fetchLatestRelease(settings.githubUpdateRepo)
+                GitHubUpdateManager.fetchLatestRelease(DEFAULT_GITHUB_REPO)
             }
 
             result.onSuccess { release ->
@@ -791,18 +788,6 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     }
                 )
             }
-        }
-    }
-
-    fun updateGithubRepo(repoSlug: String) {
-        val clean = repoSlug.trim()
-            .removePrefix("https://github.com/")
-            .trim('/')
-            .ifBlank { DEFAULT_GITHUB_REPO }
-        viewModelScope.launch {
-            repository.updateSettings { it.copy(githubUpdateRepo = clean) }
-            updateUiFlow.value = updateUiFlow.value.copy(updateFeedback = null)
-            statusMessageFlow.value = "Repositorio de actualizaciones guardado"
         }
     }
 

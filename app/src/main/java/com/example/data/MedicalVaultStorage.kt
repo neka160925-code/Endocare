@@ -46,13 +46,15 @@ object MedicalVaultStorage {
         File(getVaultDir(context), localFileName)
 
     fun getShareableUri(context: Context, localFileName: String): Uri? {
-        val file = getLocalFile(context, localFileName)
-        if (!file.exists()) return null
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+        return runCatching {
+            val file = getLocalFile(context, localFileName)
+            if (!file.exists()) return null
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        }.getOrNull()
     }
 
     fun deleteLocalFile(context: Context, localFileName: String) {

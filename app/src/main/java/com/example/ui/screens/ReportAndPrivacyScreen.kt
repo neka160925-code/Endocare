@@ -95,7 +95,6 @@ fun ReportAndPrivacyScreen(
     onExportBackupJson: suspend () -> String,
     onRestoreBackup: (BackupPayload) -> Unit,
     onCheckForUpdates: () -> Unit,
-    onUpdateGithubRepo: (String) -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onSetTheme: (ThemePreference) -> Unit,
     onUpdatePatientAlias: (String) -> Unit,
@@ -437,11 +436,12 @@ fun ReportAndPrivacyScreen(
             )
         }
 
-        // Bóveda de Estudios y Recetas Médicas (protegida por PIN)
+        // Bóveda de Estudios y Recetas Médicas (protegida por PIN / biometría)
         item {
             MedicalVaultSection(
                 documents = uiState.medicalDocuments,
                 hasPinLock = uiState.settings.hasPinLock,
+                biometricEnabled = uiState.settings.biometricEnabled,
                 today = uiState.today,
                 onVerifyPin = onVerifyVaultPin,
                 onAddDocument = onAddMedicalDocument,
@@ -461,12 +461,10 @@ fun ReportAndPrivacyScreen(
         item {
             AppUpdateSettingsCard(
                 effectiveVersion = uiState.effectiveAppVersion,
-                githubRepo = uiState.settings.githubUpdateRepo,
                 isCheckingUpdates = uiState.isCheckingUpdates,
                 updateFeedback = uiState.updateFeedback,
                 availableUpdate = uiState.availableUpdate,
                 onCheckForUpdates = onCheckForUpdates,
-                onUpdateGithubRepo = onUpdateGithubRepo,
                 onOpenUpdateDialog = onOpenUpdateDialog
             )
         }

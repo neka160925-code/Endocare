@@ -21,6 +21,7 @@ import com.example.model.MedicationEntry
 import com.example.model.MoodState
 import com.example.model.PainLocation
 import com.example.model.ReliefLevel
+import com.example.ui.screens.findFragmentActivity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -447,12 +448,12 @@ class ExampleRobolectricTest {
         repo.updateSettings {
             it.copy(
                 lastInstalledVersion = "v1.0.2",
-                githubUpdateRepo = "neka160925-code/endocare"
+                githubUpdateRepo = com.example.model.DEFAULT_GITHUB_REPO
             )
         }
         val storedSettings = repo.settingsFlow.first()
         assertEquals("v1.0.2", storedSettings.lastInstalledVersion)
-        assertEquals("neka160925-code/endocare", storedSettings.githubUpdateRepo)
+        assertEquals("neka160925-code/Endocare", storedSettings.githubUpdateRepo)
 
         assertFalse(
             com.example.update.GitHubUpdateManager.isNewerThanInstalled(
@@ -542,5 +543,16 @@ class ExampleRobolectricTest {
         )
         assertEquals("Karen", report.patientAlias)
         assertTrue(ClinicalReportExporter.formatAsPlainText(report).contains("Paciente: Karen"))
+    }
+
+    @Test
+    fun `findFragmentActivity unwraps nested ContextWrapper safely`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val wrappedApp = android.content.ContextWrapper(android.content.ContextWrapper(appContext))
+        assertEquals(null, wrappedApp.findFragmentActivity())
+
+        val activity = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).get()
+        val wrappedActivity = android.content.ContextWrapper(android.content.ContextWrapper(activity))
+        assertEquals(activity, wrappedActivity.findFragmentActivity())
     }
 }

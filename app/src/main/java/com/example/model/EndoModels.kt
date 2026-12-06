@@ -150,7 +150,7 @@ data class MedicalAppointment(
     val reminderEnabled: Boolean = true
 )
 
-const val DEFAULT_GITHUB_REPO = "neka160925-code/NOMBRE_DE_TU_REPO"
+const val DEFAULT_GITHUB_REPO = "neka160925-code/Endocare"
 const val DEFAULT_PATIENT_NAME = "Karen"
 
 data class AppSettings(

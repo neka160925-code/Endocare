@@ -60,100 +60,22 @@ import java.util.Locale
 @Composable
 fun AppUpdateSettingsCard(
     effectiveVersion: String,
-    githubRepo: String,
     isCheckingUpdates: Boolean,
     updateFeedback: String?,
     availableUpdate: GitHubReleaseInfo?,
     onCheckForUpdates: () -> Unit,
-    onUpdateGithubRepo: (String) -> Unit,
     onOpenUpdateDialog: () -> Unit
 ) {
-    var editingRepo by remember { mutableStateOf(false) }
-    var repoDraft by remember(githubRepo) { mutableStateOf(githubRepo) }
-
     EndoCard {
         SectionTitleRow(
             title = "Actualizaciones de EndoCare",
-            subtitle = "Versión instalada: $effectiveVersion · GitHub Releases",
+            subtitle = "Versión instalada: $effectiveVersion",
             icon = Icons.Outlined.SystemUpdate,
             iconTint = LavenderPrimary
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Repositorio de origen",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = githubRepo,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    TextButton(
-                        onClick = { editingRepo = !editingRepo },
-                        modifier = Modifier.testTag("edit_github_repo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Editar repositorio",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (editingRepo) "Cerrar" else "Configurar")
-                    }
-                }
-
-                if (editingRepo) {
-                    OutlinedTextField(
-                        value = repoDraft,
-                        onValueChange = { repoDraft = it },
-                        label = { Text("usuario/repositorio en GitHub") },
-                        placeholder = { Text("neka160925-code/endocare") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("github_repo_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Button(
-                            onClick = {
-                                onUpdateGithubRepo(repoDraft)
-                                editingRepo = false
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("save_github_repo_button")
-                        ) {
-                            Text("Guardar repositorio")
-                        }
-                    }
-                }
-            }
-        }
-
         if (!updateFeedback.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             val isNew = availableUpdate != null
             Surface(
                 modifier = Modifier.fillMaxWidth(),

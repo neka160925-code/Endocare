@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +51,15 @@ import androidx.fragment.app.FragmentActivity
 import com.example.model.AppSettings
 import com.example.ui.theme.CoralSecondary
 
+fun Context.findFragmentActivity(): FragmentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is FragmentActivity) return current
+        current = current.baseContext
+    }
+    return current as? FragmentActivity
+}
+
 @Composable
 fun LockScreen(
     settings: AppSettings,
@@ -61,30 +72,32 @@ fun LockScreen(
     var enteredPin by remember { mutableStateOf("") }
 
     fun launchBiometricPrompt() {
-        val activity = context as? FragmentActivity ?: return
-        val canAuth = BiometricManager.from(activity).canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.BIOMETRIC_WEAK
-        )
-        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
+        val activity = context.findFragmentActivity() ?: return
+        runCatching {
+            val canAuth = BiometricManager.from(activity).canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
 
-        val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    onBiometricSuccess()
+            val executor = ContextCompat.getMainExecutor(activity)
+            val prompt = BiometricPrompt(
+                activity,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        onBiometricSuccess()
+                    }
                 }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Desbloquear EndoCare")
-            .setSubtitle("Acceso privado a tu registro de salud")
-            .setNegativeButtonText(if (settings.hasPinLock) "Usar PIN" else "Cancelar")
-            .build()
-        prompt.authenticate(info)
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Desbloquear EndoCare")
+                .setSubtitle("Acceso privado a tu registro de salud")
+                .setNegativeButtonText(if (settings.hasPinLock) "Usar PIN" else "Cancelar")
+                .build()
+            prompt.authenticate(info)
+        }
     }
 
     LaunchedEffect(settings.biometricEnabled) {
