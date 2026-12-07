@@ -230,6 +230,114 @@ object GitHubUpdateManager {
         return File(dir, "EndoCare-$safeTag.apk")
     }
 
+    fun downloadApkDirectFast(
+        context: Context,
+        release: GitHubReleaseInfo,
+        onProgress: (percent: Int, indeterminate: Boolean) -> Unit
+    ): Result<File> {
+        val targetFile = targetApkFile(context, release)
+        if (targetFile.exists() &&
+            targetFile.length() > 100_000L &&
+            (release.apkSizeBytes <= 0L || targetFile.length() == release.apkSizeBytes)
+        ) {
+            onProgress(100, false)
+            return Result.success(targetFile)
+        }
+
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        if (tempFile.exists()) tempFile.delete()
+
+        var currentUrl = release.apkDownloadUrl
+        var redirects = 0
+        var connection: HttpURLConnection? = null
+
+        return try {
+            while (true) {
+                connection?.disconnect()
+                connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 8_000
+                    readTimeout = 18_000
+                    setRequestProperty("User-Agent", "EndoCare-Android")
+                    setRequestProperty("Accept", "application/octet-stream, */*")
+                }
+                val status = connection.responseCode
+                if (status in listOf(
+                        HttpURLConnection.HTTP_MOVED_PERM,
+                        HttpURLConnection.HTTP_MOVED_TEMP,
+                        HttpURLConnection.HTTP_SEE_OTHER,
+                        307,
+                        308
+                    )
+                ) {
+                    val location = connection.getHeaderField("Location")
+                        ?: error("Redirección sin destino al descargar el APK.")
+                    if (++redirects > 6) error("Demasiadas redirecciones al descargar el APK.")
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
+                }
+                if (status != HttpURLConnection.HTTP_OK) {
+                    error("Error HTTP $status al descargar el instalador.")
+                }
+                break
+            }
+
+            val totalBytes = connection!!.contentLengthLong.takeIf { it > 0L }
+                ?: release.apkSizeBytes.takeIf { it > 0L }
+                ?: -1L
+            val indeterminate = totalBytes <= 0L
+            onProgress(0, indeterminate)
+
+            val buffer = ByteArray(64 * 1024)
+            var downloaded = 0L
+            var lastPercent = -1
+            var lastEmitMs = 0L
+
+            connection.inputStream.use { input ->
+                tempFile.outputStream().use { output ->
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            error("Descarga interrumpida.")
+                        }
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        val percent = if (totalBytes > 0L) {
+                            ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        } else 0
+                        if (percent != lastPercent || now - lastEmitMs >= 120L) {
+                            lastPercent = percent
+                            lastEmitMs = now
+                            onProgress(percent, indeterminate)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            onProgress(100, false)
+            Result.success(targetFile)
+        } catch (e: Exception) {
+            tempFile.delete()
+            Result.failure(
+                IllegalStateException(
+                    e.localizedMessage ?: "No se pudo descargar el instalador APK."
+                )
+            )
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     fun enqueueApkDownload(context: Context, release: GitHubReleaseInfo): Long {
         val targetFile = targetApkFile(context, release)
         if (targetFile.exists()) {

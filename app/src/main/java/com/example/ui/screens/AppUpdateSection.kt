@@ -263,7 +263,7 @@ fun AppUpdateDialog(
                                     color = LavenderPrimary
                                 )
                                 Text(
-                                    text = "Descargando actualización...",
+                                    text = "Descargando instalador rápido...",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -277,7 +277,7 @@ fun AppUpdateDialog(
                                     color = LavenderPrimary
                                 )
                                 Text(
-                                    text = "Descargando actualización: ${downloadState.progressPercent}%",
+                                    text = "Descargando instalador rápido: ${downloadState.progressPercent}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = LavenderPrimary
                                 )

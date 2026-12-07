@@ -37,7 +37,6 @@ import com.example.model.MoodState
 import com.example.model.PainLocation
 import com.example.model.ReliefLevel
 import com.example.model.ThemePreference
-import android.app.DownloadManager
 import com.example.BuildConfig
 import com.example.model.CanvasBackgroundTheme
 import com.example.model.DEFAULT_GITHUB_REPO
@@ -56,7 +55,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,7 +62,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -1044,83 +1041,54 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         apkDownloadJob?.cancel()
         apkDownloadJob = viewModelScope.launch {
             val app = getApplication<Application>()
-            val downloadId = runCatching {
-                withContext(Dispatchers.IO) {
-                    GitHubUpdateManager.enqueueApkDownload(app, release)
-                }
-            }.getOrElse { err ->
-                updateUiFlow.value = updateUiFlow.value.copy(
-                    apkDownloadState = ApkDownloadState.Error(
-                        err.localizedMessage ?: "No se pudo iniciar la descarga."
-                    )
-                )
-                return@launch
-            }
-
             updateUiFlow.value = updateUiFlow.value.copy(
                 apkDownloadState = ApkDownloadState.Downloading(
                     progressPercent = 0,
-                    indeterminate = true,
-                    downloadId = downloadId
+                    indeterminate = release.apkSizeBytes <= 0L,
+                    downloadId = 0L
                 )
             )
 
-            while (isActive) {
-                val snapshot = withContext(Dispatchers.IO) {
-                    GitHubUpdateManager.queryDownloadSnapshot(app, downloadId)
-                }
-                if (snapshot == null) {
+            val result = withContext(Dispatchers.IO) {
+                GitHubUpdateManager.downloadApkDirectFast(app, release) { percent, indeterminate ->
                     updateUiFlow.value = updateUiFlow.value.copy(
-                        apkDownloadState = ApkDownloadState.Error("La descarga fue cancelada.")
+                        apkDownloadState = ApkDownloadState.Downloading(
+                            progressPercent = percent,
+                            indeterminate = indeterminate,
+                            downloadId = 0L
+                        )
                     )
-                    break
                 }
+            }
 
-                when (snapshot.status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        val file = GitHubUpdateManager.targetApkFile(app, release)
-                        if (!file.exists()) {
-                            updateUiFlow.value = updateUiFlow.value.copy(
-                                apkDownloadState = ApkDownloadState.Error(
-                                    "No se encontró el APK descargado en el dispositivo."
-                                )
-                            )
-                            break
-                        }
-                        val uri = GitHubUpdateManager.getFileProviderUri(app, file)
-                        if (GitHubUpdateManager.canRequestPackageInstalls(app)) {
-                            repository.updateSettings {
-                                it.copy(lastInstalledVersion = release.tagName)
-                            }
-                            updateUiFlow.value = updateUiFlow.value.copy(
-                                apkDownloadState = ApkDownloadState.ReadyToInstall(file.absolutePath, uri)
-                            )
-                        } else {
-                            updateUiFlow.value = updateUiFlow.value.copy(
-                                apkDownloadState = ApkDownloadState.NeedsInstallPermission(file.absolutePath, uri)
-                            )
-                        }
-                        break
-                    }
-                    DownloadManager.STATUS_FAILED -> {
-                        updateUiFlow.value = updateUiFlow.value.copy(
-                            apkDownloadState = ApkDownloadState.Error(
-                                "La descarga falló (código ${snapshot.reason}). Intenta de nuevo."
-                            )
+            result.onSuccess { file ->
+                if (!file.exists()) {
+                    updateUiFlow.value = updateUiFlow.value.copy(
+                        apkDownloadState = ApkDownloadState.Error(
+                            "No se encontró el APK descargado en el dispositivo."
                         )
-                        break
-                    }
-                    else -> {
-                        updateUiFlow.value = updateUiFlow.value.copy(
-                            apkDownloadState = ApkDownloadState.Downloading(
-                                progressPercent = snapshot.progressPercent,
-                                indeterminate = snapshot.indeterminate,
-                                downloadId = downloadId
-                            )
-                        )
-                    }
+                    )
+                    return@onSuccess
                 }
-                delay(350)
+                val uri = GitHubUpdateManager.getFileProviderUri(app, file)
+                if (GitHubUpdateManager.canRequestPackageInstalls(app)) {
+                    repository.updateSettings {
+                        it.copy(lastInstalledVersion = release.tagName)
+                    }
+                    updateUiFlow.value = updateUiFlow.value.copy(
+                        apkDownloadState = ApkDownloadState.ReadyToInstall(file.absolutePath, uri)
+                    )
+                } else {
+                    updateUiFlow.value = updateUiFlow.value.copy(
+                        apkDownloadState = ApkDownloadState.NeedsInstallPermission(file.absolutePath, uri)
+                    )
+                }
+            }.onFailure { err ->
+                updateUiFlow.value = updateUiFlow.value.copy(
+                    apkDownloadState = ApkDownloadState.Error(
+                        err.localizedMessage ?: "No se pudo descargar el APK. Intenta de nuevo."
+                    )
+                )
             }
         }
     }

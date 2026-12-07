@@ -368,8 +368,8 @@ private fun DedicationLetterCard() {
     )
     val borderGradient = Brush.linearGradient(
         colors = listOf(
-            LavenderPrimary.copy(alpha = 0.72f),
-            CoralSecondary.copy(alpha = 0.72f)
+            LavenderPrimary,
+            CoralSecondary
         )
     )
 
@@ -389,7 +389,7 @@ private fun DedicationLetterCard() {
             .fillMaxWidth()
             .clip(cardShape)
             .background(brush = cardGradient)
-            .border(width = 1.5.dp, brush = borderGradient, shape = cardShape)
+            .border(width = 1.6.dp, brush = borderGradient, shape = cardShape)
             .testTag("dedication_letter_card")
     ) {
         Column(
@@ -431,10 +431,7 @@ private fun DedicationLetterCard() {
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = MaterialTheme.colorScheme.onSurface.let {
-                    // Carta en fondo oscuro suave #1E1826 siempre mantiene texto claro legible
-                    Color(0xFFF7F0FB)
-                },
+                color = Color(0xFFF7F0FB),
                 textAlign = TextAlign.Center
             )
 
@@ -445,9 +442,9 @@ private fun DedicationLetterCard() {
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = FontFamily.Serif,
                     fontStyle = FontStyle.Italic,
-                    fontSize = 16.sp,
-                    lineHeight = 26.sp,
-                    letterSpacing = 0.2.sp
+                    fontSize = 16.5.sp,
+                    lineHeight = 28.sp,
+                    letterSpacing = 0.25.sp
                 ),
                 color = Color(0xFFE5DCEE),
                 textAlign = TextAlign.Center

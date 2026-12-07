@@ -780,4 +780,32 @@ class ExampleRobolectricTest {
             com.example.ui.screens.RomanticDedicationConfig.LOVE_CORNER_WELCOME_BODY
         )
     }
+
+    @Test
+    fun `splash screen duration is 1500ms and direct apk downloader reuses intact cached apk`() {
+        assertEquals(1500L, com.example.ui.screens.SPLASH_DISPLAY_DURATION_MS)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dummySize = 120_000L
+        val release = com.example.update.GitHubReleaseInfo(
+            tagName = "v1.0.9",
+            title = "EndoCare v1.0.9",
+            notes = "Mejora de velocidad",
+            apkDownloadUrl = "https://example.invalid/app-debug.apk",
+            apkFileName = "app-debug.apk",
+            apkSizeBytes = dummySize,
+            publishedAt = "2026-12-06"
+        )
+        val cachedFile = com.example.update.GitHubUpdateManager.targetApkFile(context, release)
+        cachedFile.writeBytes(ByteArray(dummySize.toInt()) { 1 })
+
+        var reportedPercent = -1
+        val result = com.example.update.GitHubUpdateManager.downloadApkDirectFast(context, release) { pct, _ ->
+            reportedPercent = pct
+        }
+        assertTrue(result.isSuccess)
+        assertEquals(100, reportedPercent)
+        assertEquals(cachedFile.absolutePath, result.getOrNull()?.absolutePath)
+        cachedFile.delete()
+    }
 }

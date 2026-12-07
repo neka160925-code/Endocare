@@ -1,8 +1,169 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/app_icon_foreground_1796596526516"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Pétalo izquierdo exterior (zona segura 26..82 dentro de 21..87) -->
+    <path
+        android:fillAlpha="0.82"
+        android:pathData="M54,75 C39,73 27,63 26,48 C34,51 44,60 54,75 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="75"
+                android:startX="26"
+                android:startY="48"
+                android:type="linear">
+                <item
+                    android:color="#B388FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#E08CC6"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Pétalo derecho exterior -->
+    <path
+        android:fillAlpha="0.82"
+        android:pathData="M54,75 C69,73 81,63 82,48 C74,51 64,60 54,75 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="75"
+                android:startX="82"
+                android:startY="48"
+                android:type="linear">
+                <item
+                    android:color="#FF8A80"
+                    android:offset="0.0" />
+                <item
+                    android:color="#D688EC"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Pétalo izquierdo medio -->
+    <path
+        android:fillAlpha="0.90"
+        android:pathData="M54,72 C41,65 34,50 38,34 C46,41 51,54 54,72 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="72"
+                android:startX="37"
+                android:startY="34"
+                android:type="linear">
+                <item
+                    android:color="#C7A4FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#B388FF"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF8A80"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Pétalo derecho medio -->
+    <path
+        android:fillAlpha="0.90"
+        android:pathData="M54,72 C67,65 74,50 70,34 C62,41 57,54 54,72 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="72"
+                android:startX="70"
+                android:startY="34"
+                android:type="linear">
+                <item
+                    android:color="#FFA69E"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF8A80"
+                    android:offset="0.55" />
+                <item
+                    android:color="#B388FF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Pétalo central superior del loto -->
+    <path
+        android:fillAlpha="0.95"
+        android:pathData="M54,26 C62,38 64,56 54,73 C44,56 46,38 54,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="73"
+                android:startX="54"
+                android:startY="26"
+                android:type="linear">
+                <item
+                    android:color="#D9C2FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#B388FF"
+                    android:offset="0.48" />
+                <item
+                    android:color="#FF8A80"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Corazón central luminoso con sutil contorno oscuro para nitidez -->
+    <path
+        android:pathData="M54,68.5 C46,62.5 40.5,56.5 40.5,50.5 C40.5,46.2 43.8,43.5 47.6,43.5 C50.5,43.5 52.7,45.2 54,47.5 C55.3,45.2 57.5,43.5 60.4,43.5 C64.2,43.5 67.5,46.2 67.5,50.5 C67.5,56.5 62,62.5 54,68.5 Z"
+        android:strokeColor="#16121E"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="66"
+                android:endY="68"
+                android:startX="42"
+                android:startY="44"
+                android:type="linear">
+                <item
+                    android:color="#FFB3AB"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF8A80"
+                    android:offset="0.48" />
+                <item
+                    android:color="#B388FF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Base delicada de loto -->
+    <path
+        android:fillAlpha="0.92"
+        android:pathData="M41,75.5 Q54,82 67,75.5 Q54,78.5 41,75.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="67"
+                android:endY="77"
+                android:startX="41"
+                android:startY="77"
+                android:type="linear">
+                <item
+                    android:color="#B388FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF8A80"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

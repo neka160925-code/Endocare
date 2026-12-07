@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -64,6 +66,7 @@ import com.example.ui.EndoCareUiState
 import com.example.ui.EndoCareViewModel
 import com.example.ui.screens.AppUpdateDialog
 import com.example.ui.screens.CycleScreen
+import com.example.ui.screens.EndoSplashScreen
 import com.example.ui.screens.HardDayModeScreen
 import com.example.ui.screens.LockScreen
 import com.example.ui.screens.LoveCornerScreen
@@ -72,8 +75,10 @@ import com.example.ui.screens.NutritionScreen
 import com.example.ui.screens.ReliefScreen
 import com.example.ui.screens.ReportAndPrivacyScreen
 import com.example.ui.screens.RomanticSurpriseScreen
+import com.example.ui.screens.SPLASH_DISPLAY_DURATION_MS
 import com.example.ui.screens.SymptomsScreen
 import com.example.ui.theme.EndoCareTheme
+import kotlinx.coroutines.delay
 
 private enum class EndoRoute(
     val route: String,
@@ -103,14 +108,30 @@ class MainActivity : FragmentActivity() {
         setContent {
             val viewModel: EndoCareViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            var showSplash by remember { mutableStateOf(true) }
+
+            LaunchedEffect(Unit) {
+                delay(SPLASH_DISPLAY_DURATION_MS)
+                showSplash = false
+            }
 
             EndoCareTheme(themePreference = uiState.settings.themePreference) {
-                EndoCareAppRoot(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    pendingShortcutAction = pendingShortcutAction,
-                    onConsumeShortcut = { pendingShortcutAction = null }
-                )
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 420),
+                    label = "splash_to_main_transition"
+                ) { isSplashVisible ->
+                    if (isSplashVisible) {
+                        EndoSplashScreen()
+                    } else {
+                        EndoCareAppRoot(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            pendingShortcutAction = pendingShortcutAction,
+                            onConsumeShortcut = { pendingShortcutAction = null }
+                        )
+                    }
+                }
             }
         }
     }
