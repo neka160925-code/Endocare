@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -84,14 +85,16 @@ import kotlin.math.sin
 // ============================================================================
 object RomanticDedicationConfig {
     const val SECRET_CODE_RAW = "050725"
+    const val SENDER_MASTER_CODE_RAW = "092505"
     const val DEDICATION_DATE_LABEL = "05 · 07 · 25"
     const val DEDICATION_TITLE = "Para ti, con todo mi amor"
     const val DEDICATION_BODY =
-        "Esta app fue creada pensando en ti, para acompañarte y cuidarte en cada paso. " +
-            "Sé que hay días en los que el dolor y el cansancio pesan más, pero nunca tienes " +
-            "que atravesarlos sola. Aquí estoy siempre para sostener tu mano, prepararte un té " +
-            "calentito y recordarte lo valiente, luminosa y amada que eres."
+        "Esta app la hice pensando en cómo ayudarte y llevar un mejor control de tu ciclo; " +
+            "espero que cada vez que veas la app y las recomendaciones que te da, " +
+            "recuerdes lo mucho que te amo."
     const val DEDICATION_SIGNATURE = "— N & K ❤️"
+    const val LOVE_CORNER_WELCOME_BODY =
+        "Siempre que entres aquí quiero que veas algo bonito para alegrarte el día. Te amo ❤️"
     const val QUICK_ALERT_MESSAGE =
         "💜 Aviso desde EndoCare: Hoy necesito un poquito de amor, descanso y tu compañía."
 }
@@ -118,7 +121,8 @@ private data class HeartParticle(
 
 @Composable
 fun RomanticSurpriseScreen(
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onOpenLoveCorner: () -> Unit = {}
 ) {
     BackHandler(onBack = onClose)
 
@@ -230,6 +234,62 @@ fun RomanticSurpriseScreen(
                     // Carta Dedicatoria Personalizada
                     item {
                         DedicationLetterCard()
+                    }
+
+                    // Acceso al Rincón N & K (Modo Lectura)
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .clickable(onClick = onOpenLoveCorner)
+                                .testTag("surprise_open_love_corner_button"),
+                            shape = RoundedCornerShape(22.dp),
+                            color = LavenderPrimary.copy(alpha = 0.16f),
+                            border = BorderStroke(1.2.dp, LavenderPrimary.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CoralSecondary.copy(alpha = 0.22f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MailOutline,
+                                            contentDescription = null,
+                                            tint = CoralSecondary,
+                                            modifier = Modifier
+                                                .padding(10.dp)
+                                                .size(22.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column {
+                                        Text(
+                                            text = "Abrir Rincón N & K 💌",
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Mira los dibujos, fotos y notas especiales guardadas para ti.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Cuponera de Cuidados
@@ -570,6 +630,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHeart(
 fun isRomanticSecretCode(input: String): Boolean {
     val normalized = input.filter { it.isDigit() }
     return normalized == RomanticDedicationConfig.SECRET_CODE_RAW
+}
+
+fun isSenderMasterCode(input: String): Boolean {
+    val normalized = input.filter { it.isDigit() }
+    return normalized == RomanticDedicationConfig.SENDER_MASTER_CODE_RAW
 }
 
 private fun sendWhatsAppOrShare(context: Context, message: String) {

@@ -29,6 +29,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     val appointments = repo.appointmentsFlow.first()
                     ReminderScheduler.syncAll(context.applicationContext, reminders)
                     ReminderScheduler.syncAllAppointments(context.applicationContext, appointments)
+                    LoveCornerNotificationHelper.schedulePeriodicCheck(context.applicationContext)
                 } finally {
                     pendingResult.finish()
                 }

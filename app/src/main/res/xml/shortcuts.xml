@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_log_pain_today"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_pain"
+        android:shortcutShortLabel="@string/shortcut_log_pain_short"
+        android:shortcutLongLabel="@string/shortcut_log_pain_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message">
+        <intent
+            android:action="com.example.action.LOG_PAIN_TODAY"
+            android:targetPackage="com.aistudio.endocare.vlmqrx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_hard_day_mode"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_hard_day"
+        android:shortcutShortLabel="@string/shortcut_hard_day_short"
+        android:shortcutLongLabel="@string/shortcut_hard_day_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message">
+        <intent
+            android:action="com.example.action.HARD_DAY_MODE"
+            android:targetPackage="com.aistudio.endocare.vlmqrx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

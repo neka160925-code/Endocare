@@ -62,12 +62,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.model.EndoDate
+import com.example.model.MedicationEfficacy
 import com.example.model.MedicationEntry
 import com.example.model.MedicationReminder
 import com.example.model.ReliefLevel
 import com.example.ui.EndoCareUiState
 import com.example.ui.components.EndoCard
 import com.example.ui.components.SectionTitleRow
+import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
 import com.example.ui.theme.SageTertiary
 import java.util.Calendar
@@ -418,29 +420,46 @@ private fun MedicationEntryRow(
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    repeat(5) { idx ->
-                        Icon(
-                            imageVector = if (idx < entry.relief.score) {
-                                Icons.Rounded.Star
-                            } else {
-                                Icons.Rounded.StarBorder
-                            },
-                            contentDescription = null,
-                            tint = if (idx < entry.relief.score) {
-                                SageTertiary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier.size(16.dp)
+                val efficacy = entry.relief.efficacy
+                val efficacyTint = when (efficacy) {
+                    MedicationEfficacy.MUCHO_ALIVIO -> SageTertiary
+                    MedicationEfficacy.ALIVIO_PARCIAL -> LavenderPrimary
+                    MedicationEfficacy.SIN_CAMBIO -> CoralSecondary
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = efficacyTint.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, efficacyTint.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = efficacy.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = efficacyTint,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = entry.relief.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        repeat(5) { idx ->
+                            Icon(
+                                imageVector = if (idx < entry.relief.score) {
+                                    Icons.Rounded.Star
+                                } else {
+                                    Icons.Rounded.StarBorder
+                                },
+                                contentDescription = null,
+                                tint = if (idx < entry.relief.score) {
+                                    efficacyTint
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -541,8 +560,16 @@ private fun AddMedicationDialog(
     var name by remember { mutableStateOf(initialName) }
     var doseOrNote by remember { mutableStateOf("") }
     var timeText by remember { mutableStateOf(defaultTime) }
-    var relief by remember { mutableStateOf(ReliefLevel.GOOD) }
+    var relief by remember { mutableStateOf(ReliefLevel.GREAT) }
     var isNonPharm by remember { mutableStateOf(initialNonPharm) }
+
+    val efficacyChoices = remember {
+        listOf(
+            MedicationEfficacy.MUCHO_ALIVIO to ReliefLevel.GREAT,
+            MedicationEfficacy.ALIVIO_PARCIAL to ReliefLevel.MODERATE,
+            MedicationEfficacy.SIN_CAMBIO to ReliefLevel.NONE
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -590,18 +617,19 @@ private fun AddMedicationDialog(
                 }
 
                 Text(
-                    text = "¿Cuánto alivio sentiste?",
+                    text = "¿Qué tanto alivió el dolor?",
                     style = MaterialTheme.typography.titleSmall
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ReliefLevel.entries.forEach { level ->
+                    efficacyChoices.forEach { (efficacy, mappedLevel) ->
                         FilterChip(
-                            selected = relief == level,
-                            onClick = { relief = level },
-                            label = { Text("${level.score} · ${level.label}") }
+                            selected = relief.efficacy == efficacy,
+                            onClick = { relief = mappedLevel },
+                            label = { Text(efficacy.label) },
+                            modifier = Modifier.testTag("med_efficacy_${efficacy.name.lowercase()}")
                         )
                     }
                 }

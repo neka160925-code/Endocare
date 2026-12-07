@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
 import com.example.model.DailyLog
 import com.example.model.FoodLogEntry
+import com.example.model.LoveCard
 import com.example.model.MedicalAppointment
 import com.example.model.MedicalDocumentEntry
 import com.example.model.MedicationEntry
@@ -31,6 +34,10 @@ class EndoCareRepository(private val context: Context) {
         val APPOINTMENTS = stringPreferencesKey("appointments_json")
         val MEDICAL_DOCUMENTS = stringPreferencesKey("medical_documents_json")
         val SETTINGS = stringPreferencesKey("app_settings_json")
+        val LAST_SEEN_LOVE_CARD_MILLIS = longPreferencesKey("last_seen_love_card_millis")
+        val LAST_SEEN_BUZON_TIMESTAMP = longPreferencesKey("lastSeenBuzonTimestamp")
+        val LAST_NOTIFIED_LOVE_CARD_ID = stringPreferencesKey("last_notified_love_card_id")
+        val LOCAL_SENT_LOVE_CARD_IDS = stringSetPreferencesKey("local_sent_love_card_ids")
     }
 
     val dailyLogsFlow: Flow<Map<String, DailyLog>> = context.endoCareDataStore.data.map { prefs ->
@@ -52,6 +59,15 @@ class EndoCareRepository(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.endoCareDataStore.data.map { prefs ->
         LocalJsonSerializer.decodeSettings(prefs[Keys.SETTINGS])
     }
+
+    val lastSeenLoveCardMillisFlow: Flow<Long> = context.endoCareDataStore.data.map { prefs ->
+        maxOf(
+            prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+            prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+        )
+    }
+
+    val lastSeenBuzonTimestampFlow: Flow<Long> = lastSeenLoveCardMillisFlow
 
     suspend fun saveDailyLog(log: DailyLog) {
         context.endoCareDataStore.edit { prefs ->
@@ -193,6 +209,75 @@ class EndoCareRepository(private val context: Context) {
                 lockOnLaunch = it.biometricEnabled
             )
         }
+    }
+
+    suspend fun findNewestUnseenLoveCard(cards: List<LoveCard>): LoveCard? {
+        if (cards.isEmpty()) return null
+        val prefs = context.endoCareDataStore.data.first()
+        val lastSeen = maxOf(
+            prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+            prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+        )
+        val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
+        return cards
+            .filter { card ->
+                val ts = card.createdAt?.toDate()?.time ?: 0L
+                card.id.isNotBlank() && card.id !in sentBySelf && ts > lastSeen
+            }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+    }
+
+    suspend fun markLoveCardsSeen(latestCardMillis: Long) {
+        if (latestCardMillis <= 0L) return
+        context.endoCareDataStore.edit { prefs ->
+            val current = maxOf(
+                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+            )
+            if (latestCardMillis > current) {
+                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] = latestCardMillis
+                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] = latestCardMillis
+            }
+        }
+    }
+
+    suspend fun recordSentLoveCardId(cardId: String, timestampMillis: Long = System.currentTimeMillis()) {
+        context.endoCareDataStore.edit { prefs ->
+            val existing = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS]?.toMutableList() ?: mutableListOf()
+            if (cardId.isNotBlank() && cardId !in existing) {
+                existing.add(cardId)
+                while (existing.size > 60) {
+                    existing.removeAt(0)
+                }
+                prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS] = existing.toSet()
+            }
+            val currentSeen = maxOf(
+                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+            )
+            if (timestampMillis > currentSeen) {
+                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] = timestampMillis
+                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] = timestampMillis
+            }
+        }
+    }
+
+    suspend fun shouldNotifyForLoveCard(cardId: String, createdAtMillis: Long): Boolean {
+        if (cardId.isBlank() || createdAtMillis <= 0L) return false
+        var shouldNotify = false
+        context.endoCareDataStore.edit { prefs ->
+            val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
+            val lastSeen = maxOf(
+                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+            )
+            val lastNotifiedId = prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID]
+            if (cardId !in sentBySelf && cardId != lastNotifiedId && createdAtMillis > lastSeen) {
+                prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID] = cardId
+                shouldNotify = true
+            }
+        }
+        return shouldNotify
     }
 
     suspend fun clearAllLocalData() {

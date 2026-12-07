@@ -1,0 +1,66 @@
+{
+  "entities": {
+    "LoveCard": {
+      "title": "LoveCard",
+      "description": "Tarjeta privada de cariño con dibujo a mano, foto ligera y dedicatoria compartida entre N & K.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "description": "UID de Firebase Auth de quien envió la tarjeta."
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Identificador fijo del buzón compartido ('nk_050725')."
+        },
+        "senderLabel": {
+          "type": "string",
+          "description": "Nombre o firma corta de quien envía (ej. 'N ❤️' o 'Karen 💜')."
+        },
+        "canvasTheme": {
+          "type": "string",
+          "enum": ["cream", "night"],
+          "description": "Fondo del lienzo elegido al dibujar ('cream' o 'night')."
+        },
+        "noteText": {
+          "type": "string",
+          "description": "Dedicatoria escrita opcional."
+        },
+        "drawingBase64": {
+          "type": "string",
+          "description": "Dibujo hecho a mano codificado en PNG Base64."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Foto opcional de galería comprimida a menos de 350 KB en JPEG Base64."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación asignada con FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización asignada con FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "authorUid",
+        "roomCode",
+        "senderLabel",
+        "canvasTheme",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/buzon_nk_050725/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/LoveCard"
+      },
+      "description": "Buzón sincronizado privado N & K para tarjetas con dibujos, fotos ligeras y notas de cariño."
+    }
+  }
+}

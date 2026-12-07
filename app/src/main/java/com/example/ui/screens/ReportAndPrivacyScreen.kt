@@ -340,13 +340,7 @@ fun ReportAndPrivacyScreen(
                             )
                             report.medicationStats.take(4).forEach { med ->
                                 Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "• %s (%d usos): alivio %.1f / 5",
-                                        med.name,
-                                        med.timesUsed,
-                                        med.averageRelief
-                                    ),
+                                    text = "• ${med.name} (${med.timesUsed} usos): ${med.efficacySummary()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
@@ -434,6 +428,11 @@ fun ReportAndPrivacyScreen(
             ConsultationQuestionsCard(
                 questions = uiState.consultationQuestions
             )
+        }
+
+        // Glosario Médico Sencillo para entender estudios y síntomas
+        item {
+            MedicalGlossarySection()
         }
 
         // Bóveda de Estudios y Recetas Médicas (protegida por PIN / biometría)

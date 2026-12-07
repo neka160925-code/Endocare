@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,10 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,12 +59,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
+import com.example.auth.GoogleAuthHelper
 import com.example.ui.EndoCareUiState
 import com.example.ui.EndoCareViewModel
 import com.example.ui.screens.AppUpdateDialog
 import com.example.ui.screens.CycleScreen
 import com.example.ui.screens.HardDayModeScreen
 import com.example.ui.screens.LockScreen
+import com.example.ui.screens.LoveCornerScreen
+import com.example.ui.screens.NewLoveCardSurpriseDialog
 import com.example.ui.screens.NutritionScreen
 import com.example.ui.screens.ReliefScreen
 import com.example.ui.screens.ReportAndPrivacyScreen
@@ -81,11 +89,15 @@ private enum class EndoRoute(
 }
 
 class MainActivity : FragmentActivity() {
+
+    private var pendingShortcutAction by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Required before setContent, ViewModels, or any Firebase operation.
         configureAppCheck(this, intent)
+        pendingShortcutAction = extractShortcutAction(intent)
 
         enableEdgeToEdge()
         setContent {
@@ -95,8 +107,31 @@ class MainActivity : FragmentActivity() {
             EndoCareTheme(themePreference = uiState.settings.themePreference) {
                 EndoCareAppRoot(
                     uiState = uiState,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    pendingShortcutAction = pendingShortcutAction,
+                    onConsumeShortcut = { pendingShortcutAction = null }
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractShortcutAction(intent)?.let { action ->
+            pendingShortcutAction = action
+        }
+    }
+
+    companion object {
+        const val ACTION_LOG_PAIN_TODAY = "com.example.action.LOG_PAIN_TODAY"
+        const val ACTION_HARD_DAY_MODE = "com.example.action.HARD_DAY_MODE"
+        const val ACTION_OPEN_LOVE_CORNER = "com.example.action.OPEN_LOVE_CORNER"
+
+        fun extractShortcutAction(intent: Intent?): String? {
+            return when (intent?.action) {
+                ACTION_LOG_PAIN_TODAY, ACTION_HARD_DAY_MODE, ACTION_OPEN_LOVE_CORNER -> intent.action
+                else -> null
             }
         }
     }
@@ -105,11 +140,55 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun EndoCareAppRoot(
     uiState: EndoCareUiState,
-    viewModel: EndoCareViewModel
+    viewModel: EndoCareViewModel,
+    pendingShortcutAction: String? = null,
+    onConsumeShortcut: () -> Unit = {}
 ) {
+    val canHandleShortcut = !uiState.isLoading &&
+        (!uiState.settings.isSecurityConfigured || uiState.isUnlocked)
+    val rootContext = LocalContext.current
+    val rootScope = rememberCoroutineScope()
+
+    LaunchedEffect(canHandleShortcut) {
+        if (canHandleShortcut && uiState.firebaseUserUid == null) {
+            GoogleAuthHelper.attemptAutoSignIn(rootContext, rootScope)
+        }
+    }
+
+    LaunchedEffect(pendingShortcutAction, canHandleShortcut) {
+        if (!canHandleShortcut) return@LaunchedEffect
+        when (pendingShortcutAction) {
+            MainActivity.ACTION_HARD_DAY_MODE -> {
+                viewModel.openHardDayMode()
+                onConsumeShortcut()
+            }
+            MainActivity.ACTION_OPEN_LOVE_CORNER -> {
+                viewModel.openLoveCorner(senderMode = false)
+                onConsumeShortcut()
+            }
+        }
+    }
+
+    if (uiState.showLoveCorner) {
+        LoveCornerScreen(
+            wallState = uiState.loveCornerWallState,
+            isSenderMode = uiState.isLoveCornerSenderMode,
+            firebaseUserUid = uiState.firebaseUserUid,
+            isSending = uiState.isSendingLoveCard,
+            onClose = viewModel::closeLoveCorner,
+            onUnlockSenderMode = viewModel::unlockLoveCornerSenderMode,
+            onExitSenderMode = viewModel::exitLoveCornerSenderMode,
+            onSendLoveCard = viewModel::sendLoveCard,
+            onDeleteLoveCard = viewModel::deleteLoveCard,
+            onRetrySync = viewModel::retryLoveCornerSync
+        )
+        return
+    }
+
     if (uiState.showRomanticSurprise) {
         RomanticSurpriseScreen(
-            onClose = viewModel::closeRomanticSurprise
+            onClose = viewModel::closeRomanticSurprise,
+            onOpenLoveCorner = { viewModel.openLoveCorner(senderMode = false) }
         )
         return
     }
@@ -152,6 +231,14 @@ private fun EndoCareAppRoot(
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(pendingShortcutAction, canHandleShortcut) {
+        if (canHandleShortcut && pendingShortcutAction == MainActivity.ACTION_LOG_PAIN_TODAY) {
+            viewModel.jumpToToday()
+            navigateTo(EndoRoute.SYMPTOMS.route)
+            onConsumeShortcut()
         }
     }
 
@@ -250,7 +337,8 @@ private fun EndoCareAppRoot(
                                 onNotesChange = viewModel::setNotes,
                                 onOpenSymptomsTab = { navigateTo(EndoRoute.SYMPTOMS.route) },
                                 onOpenHardDayMode = viewModel::openHardDayMode,
-                                onSubmitSpecialCode = viewModel::submitSpecialCode
+                                onSubmitSpecialCode = viewModel::submitSpecialCode,
+                                onOpenLoveCorner = { viewModel.openLoveCorner(senderMode = false) }
                             )
                         }
                         composable(EndoRoute.SYMPTOMS.route) {
@@ -330,6 +418,15 @@ private fun EndoCareAppRoot(
             onStartDownload = viewModel::startApkUpdateDownload,
             onRecheckPermissionAndInstall = viewModel::recheckInstallPermissionAndInstall,
             onResetError = viewModel::resetApkDownloadState
+        )
+    }
+
+    val surpriseCard = uiState.unseenSurpriseCard
+    if (surpriseCard != null && !uiState.showUpdateDialog) {
+        NewLoveCardSurpriseDialog(
+            card = surpriseCard,
+            onSaveToMemories = { viewModel.saveSurpriseCardToMemories(surpriseCard) },
+            onOpenFullWall = { viewModel.openLoveCornerFromSurprise(surpriseCard) }
         )
     }
 }

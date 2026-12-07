@@ -2,4 +2,9 @@
     <string name="app_name">EndoCare</string>
     <string name="notification_channel_name">Recordatorios de EndoCare</string>
     <string name="notification_channel_desc">Recordatorios diarios privados de medicación y alivio</string>
+    <string name="shortcut_log_pain_short">Dolor hoy</string>
+    <string name="shortcut_log_pain_long">Registrar dolor hoy</string>
+    <string name="shortcut_hard_day_short">Día Difícil 💜</string>
+    <string name="shortcut_hard_day_long">Modo Día Difícil 💜</string>
+    <string name="shortcut_disabled_message">Este acceso directo no está disponible</string>
 </resources>

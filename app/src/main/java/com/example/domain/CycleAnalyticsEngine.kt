@@ -3,8 +3,10 @@ package com.example.domain
 import com.example.model.DailyLog
 import com.example.model.EndoBellyLevel
 import com.example.model.EndoDate
+import com.example.model.MedicationEfficacy
 import com.example.model.MoodState
 import com.example.model.PainLocation
+import com.example.model.ReliefLevel
 import kotlin.math.roundToInt
 
 data class PeriodEpisode(
@@ -60,8 +62,20 @@ data class MedicationEffectivenessStat(
     val name: String,
     val timesUsed: Int,
     val averageRelief: Float, // 1..5
-    val isNonPharmacological: Boolean
-)
+    val isNonPharmacological: Boolean,
+    val muchReliefCount: Int = 0,
+    val partialReliefCount: Int = 0,
+    val noChangeCount: Int = 0
+) {
+    fun efficacySummary(): String {
+        val parts = buildList {
+            if (muchReliefCount > 0) add("Mucho alivio: $muchReliefCount")
+            if (partialReliefCount > 0) add("Alivio parcial: $partialReliefCount")
+            if (noChangeCount > 0) add("Sin cambio: $noChangeCount")
+        }
+        return if (parts.isEmpty()) "Sin datos de eficacia" else parts.joinToString(" · ")
+    }
+}
 
 data class ClinicalReportData(
     val generatedDate: EndoDate,
@@ -297,13 +311,13 @@ object CycleAnalyticsEngine {
             }
         }
 
-        val medGrouped = mutableMapOf<String, MutableList<Pair<Int, Boolean>>>()
+        val medGrouped = mutableMapOf<String, MutableList<Pair<ReliefLevel, Boolean>>>()
         onlyLogs.forEach { log ->
             log.medications.forEach { med ->
                 val normalized = med.name.trim()
                 if (normalized.isNotEmpty()) {
                     medGrouped.getOrPut(normalized) { mutableListOf() }
-                        .add(med.relief.score to med.isNonPharmacological)
+                        .add(med.relief to med.isNonPharmacological)
                 }
             }
         }
@@ -311,8 +325,11 @@ object CycleAnalyticsEngine {
             MedicationEffectivenessStat(
                 name = name,
                 timesUsed = list.size,
-                averageRelief = list.map { it.first }.average().toFloat(),
-                isNonPharmacological = list.any { it.second }
+                averageRelief = list.map { it.first.score }.average().toFloat(),
+                isNonPharmacological = list.any { it.second },
+                muchReliefCount = list.count { it.first.efficacy == MedicationEfficacy.MUCHO_ALIVIO },
+                partialReliefCount = list.count { it.first.efficacy == MedicationEfficacy.ALIVIO_PARCIAL },
+                noChangeCount = list.count { it.first.efficacy == MedicationEfficacy.SIN_CAMBIO }
             )
         }.sortedByDescending { it.timesUsed }
 

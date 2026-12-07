@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLoveCard(data) {
+      return data.authorUid is string &&
+             data.authorUid.size() >= 1 &&
+             data.authorUid.size() <= 128 &&
+             data.roomCode is string &&
+             data.roomCode == 'nk_050725' &&
+             data.senderLabel is string &&
+             data.senderLabel.size() >= 1 &&
+             data.senderLabel.size() <= 40 &&
+             data.canvasTheme is string &&
+             (data.canvasTheme == 'cream' || data.canvasTheme == 'night') &&
+             (!('noteText' in data) || (data.noteText is string && data.noteText.size() <= 1500)) &&
+             (!('drawingBase64' in data) || (data.drawingBase64 is string && data.drawingBase64.size() <= 350000)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 480000)) &&
+             ((('noteText' in data) && data.noteText.size() > 0) ||
+              (('drawingBase64' in data) && data.drawingBase64.size() > 0) ||
+              (('photoBase64' in data) && data.photoBase64.size() > 0));
+    }
+
+    match /buzon_nk_050725/{cardId} {
+      allow get: if isSignedIn() &&
+                    isValidId(cardId) &&
+                    existing().roomCode == 'nk_050725';
+
+      allow list: if isSignedIn() &&
+                     existing().roomCode == 'nk_050725';
+
+      allow create: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'authorUid',
+                         'roomCode',
+                         'senderLabel',
+                         'canvasTheme',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorUid',
+                         'roomCode',
+                         'senderLabel',
+                         'canvasTheme',
+                         'noteText',
+                         'drawingBase64',
+                         'photoBase64',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidLoveCard(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       isValidLoveCard(incoming()) &&
+                       existing().authorUid == request.auth.uid &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['noteText', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       existing().authorUid == request.auth.uid;
+    }
+  }
+}

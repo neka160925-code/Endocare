@@ -1,0 +1,401 @@
+package com.example.export
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import com.example.model.CanvasBackgroundTheme
+import com.example.model.LoveCard
+import com.example.model.NormalizedStroke
+import com.google.firebase.Timestamp
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class CompressedPhotoResult(
+    val base64: String,
+    val byteCount: Int,
+    val previewBitmap: Bitmap
+)
+
+object LoveCornerImageUtils {
+
+    const val MAX_PHOTO_BYTES = 345 * 1024 // < 350 KB
+    const val MAX_DRAWING_BASE64_CHARS = 340_000
+
+    fun renderStrokesToBase64(
+        strokes: List<NormalizedStroke>,
+        theme: CanvasBackgroundTheme,
+        width: Int = 840,
+        height: Int = 600
+    ): String? {
+        if (strokes.isEmpty()) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(theme.androidArgb)
+
+        val paint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        strokes.forEach { stroke ->
+            if (stroke.points.isEmpty()) return@forEach
+            paint.color = if (stroke.isEraser) theme.androidArgb else stroke.colorArgb
+            paint.strokeWidth = (stroke.widthRatio * width).coerceAtLeast(3f)
+
+            if (stroke.points.size == 1) {
+                val p = stroke.points.first()
+                val fillPaint = Paint(paint).apply { style = Paint.Style.FILL }
+                canvas.drawCircle(p.x * width, p.y * height, paint.strokeWidth / 2f, fillPaint)
+            } else {
+                val path = Path()
+                val first = stroke.points.first()
+                path.moveTo(first.x * width, first.y * height)
+                for (i in 1 until stroke.points.size) {
+                    val prev = stroke.points[i - 1]
+                    val curr = stroke.points[i]
+                    val midX = ((prev.x + curr.x) / 2f) * width
+                    val midY = ((prev.y + curr.y) / 2f) * height
+                    path.quadTo(prev.x * width, prev.y * height, midX, midY)
+                }
+                val last = stroke.points.last()
+                path.lineTo(last.x * width, last.y * height)
+                canvas.drawPath(path, paint)
+            }
+        }
+
+        val pngBytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+        val pngBase64 = Base64.encodeToString(pngBytes, Base64.NO_WRAP)
+        if (pngBase64.length <= MAX_DRAWING_BASE64_CHARS) {
+            bitmap.recycle()
+            return pngBase64
+        }
+
+        // Fallback to high-quality JPEG if extremely complex drawing exceeds PNG budget
+        var quality = 88
+        var jpegBase64 = ""
+        while (quality >= 50) {
+            val bytes = ByteArrayOutputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                out.toByteArray()
+            }
+            jpegBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            if (jpegBase64.length <= MAX_DRAWING_BASE64_CHARS) break
+            quality -= 10
+        }
+        bitmap.recycle()
+        return jpegBase64.takeIf { it.isNotBlank() }
+    }
+
+    fun compressGalleryPhotoUnder350Kb(
+        context: Context,
+        uri: Uri
+    ): Result<CompressedPhotoResult> = runCatching {
+        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = 1080)
+            ?: error("No se pudo leer la foto seleccionada.")
+
+        var workingBitmap = rawBitmap
+        var finalBytes: ByteArray = ByteArray(0)
+
+        for (scaleAttempt in 0 until 4) {
+            val qualities = listOf(88, 76, 64, 52, 42, 32)
+            for (q in qualities) {
+                val candidate = ByteArrayOutputStream().use { out ->
+                    workingBitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    out.toByteArray()
+                }
+                finalBytes = candidate
+                if (candidate.size <= MAX_PHOTO_BYTES) {
+                    break
+                }
+            }
+            if (finalBytes.size <= MAX_PHOTO_BYTES) break
+            val nextW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(320)
+            val nextH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(320)
+            val scaled = Bitmap.createScaledBitmap(workingBitmap, nextW, nextH, true)
+            if (workingBitmap !== rawBitmap) {
+                workingBitmap.recycle()
+            }
+            workingBitmap = scaled
+        }
+
+        if (finalBytes.isEmpty()) {
+            error("No se pudo comprimir la imagen.")
+        }
+
+        val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+        val preview = BitmapFactory.decodeByteArray(finalBytes, 0, finalBytes.size)
+            ?: workingBitmap
+        if (workingBitmap !== preview) {
+            workingBitmap.recycle()
+        }
+        if (rawBitmap !== preview && !rawBitmap.isRecycled) {
+            rawBitmap.recycle()
+        }
+
+        CompressedPhotoResult(
+            base64 = base64,
+            byteCount = finalBytes.size,
+            previewBitmap = preview
+        )
+    }
+
+    private fun decodeScaledBitmapFromUri(
+        context: Context,
+        uri: Uri,
+        maxEdgePx: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val maxDim = maxOf(info.size.width, info.size.height)
+                    if (maxDim > maxEdgePx) {
+                        val ratio = maxEdgePx.toFloat() / maxDim.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * ratio).toInt().coerceAtLeast(1),
+                            (info.size.height * ratio).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (maxDim / sample > maxEdgePx * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }
+
+    fun decodeBase64ToBitmap(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    fun formatCardTimestamp(timestamp: Timestamp?): String {
+        val date = timestamp?.toDate() ?: Date()
+        return SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.forLanguageTag("es-MX")).format(date)
+    }
+
+    fun saveLoveCardAsImage(context: Context, card: LoveCard): Result<String> = runCatching {
+        val bitmap = renderFullLoveCardBitmap(card)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "Rincon_NK_$stamp.png"
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/EndoCare"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("No se pudo crear el archivo en la galería.")
+                resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } ?: error("No se pudo escribir la imagen.")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Tarjeta guardada en Imágenes/EndoCare ($fileName)"
+            } else {
+                val dir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir,
+                    "EndoCare"
+                ).apply { mkdirs() }
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                "Tarjeta guardada en ${file.name}"
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun renderFullLoveCardBitmap(card: LoveCard): Bitmap {
+        val width = 1080
+        val sidePad = 64f
+        val innerWidth = width - sidePad * 2
+
+        val drawingBmp = decodeBase64ToBitmap(card.drawingBase64)
+        val photoBmp = decodeBase64ToBitmap(card.photoBase64)
+        val note = card.noteText?.trim().orEmpty()
+
+        val notePaint = Paint().apply {
+            color = Color.parseColor("#2B2233")
+            textSize = 36f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            isAntiAlias = true
+        }
+
+        val noteLines = if (note.isNotEmpty()) wrapText(note, notePaint, innerWidth - 48f) else emptyList()
+
+        val drawingH = drawingBmp?.let { (innerWidth * (it.height.toFloat() / it.width.coerceAtLeast(1))).coerceIn(220f, 760f) } ?: 0f
+        val photoH = photoBmp?.let { (innerWidth * (it.height.toFloat() / it.width.coerceAtLeast(1))).coerceIn(220f, 820f) } ?: 0f
+        val noteBlockH = if (noteLines.isNotEmpty()) 56f + noteLines.size * 50f else 0f
+
+        val totalHeight = (220f +
+            (if (drawingH > 0f) drawingH + 36f else 0f) +
+            (if (photoH > 0f) photoH + 36f else 0f) +
+            (if (noteBlockH > 0f) noteBlockH + 36f else 0f) +
+            120f).toInt().coerceAtLeast(640)
+
+        val outBitmap = Bitmap.createBitmap(width, totalHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(outBitmap)
+
+        // Warm romantic paper background
+        val bgPaint = Paint().apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                width.toFloat(),
+                totalHeight.toFloat(),
+                intArrayOf(
+                    Color.parseColor("#FAF3F8"),
+                    Color.parseColor("#F5EEFC"),
+                    Color.parseColor("#FDF2F0")
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), totalHeight.toFloat(), bgPaint)
+
+        // Outer soft frame
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#C7A4FF")
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            isAntiAlias = true
+        }
+        canvas.drawRoundRect(
+            RectF(28f, 28f, width - 28f, totalHeight - 28f),
+            36f,
+            36f,
+            borderPaint
+        )
+
+        var y = 104f
+        val titlePaint = Paint().apply {
+            color = Color.parseColor("#4B2D7F")
+            textSize = 46f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val metaPaint = Paint().apply {
+            color = Color.parseColor("#7E6B8F")
+            textSize = 26f
+            isAntiAlias = true
+        }
+
+        canvas.drawText("Rincón N & K · ${card.senderLabel}", sidePad, y, titlePaint)
+        y += 42f
+        canvas.drawText(formatCardTimestamp(card.createdAt), sidePad, y, metaPaint)
+        y += 46f
+
+        if (drawingBmp != null) {
+            val dest = RectF(sidePad, y, sidePad + innerWidth, y + drawingH)
+            canvas.drawBitmap(drawingBmp, null, dest, null)
+            canvas.drawRoundRect(dest, 24f, 24f, borderPaint)
+            drawingBmp.recycle()
+            y += drawingH + 36f
+        }
+
+        if (photoBmp != null) {
+            val dest = RectF(sidePad, y, sidePad + innerWidth, y + photoH)
+            canvas.drawBitmap(photoBmp, null, dest, null)
+            canvas.drawRoundRect(dest, 24f, 24f, borderPaint)
+            photoBmp.recycle()
+            y += photoH + 36f
+        }
+
+        if (noteLines.isNotEmpty()) {
+            val noteBgPaint = Paint().apply {
+                color = Color.parseColor("#FFFFFF")
+                alpha = 215
+            }
+            val noteBox = RectF(sidePad, y, sidePad + innerWidth, y + noteBlockH)
+            canvas.drawRoundRect(noteBox, 24f, 24f, noteBgPaint)
+            var ny = y + 54f
+            noteLines.forEach { line ->
+                canvas.drawText(line, sidePad + 28f, ny, notePaint)
+                ny += 50f
+            }
+            y += noteBlockH + 36f
+        }
+
+        val footerPaint = Paint().apply {
+            color = Color.parseColor("#9B6B9E")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            isAntiAlias = true
+        }
+        canvas.drawText("05 · 07 · 25 · Guardado desde EndoCare 💜", sidePad, totalHeight - 64f, footerPaint)
+
+        return outBitmap
+    }
+
+    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val result = mutableListOf<String>()
+        text.split("\n").forEach { paragraph ->
+            val words = paragraph.split(" ")
+            var line = ""
+            words.forEach { word ->
+                val candidate = if (line.isEmpty()) word else "$line $word"
+                if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
+                    result.add(line)
+                    line = word
+                } else {
+                    line = candidate
+                }
+            }
+            if (line.isNotEmpty() || paragraph.isEmpty()) {
+                result.add(line)
+            }
+        }
+        return result
+    }
+}

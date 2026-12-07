@@ -39,12 +39,25 @@ enum class MoodState(val label: String) {
     IRRITABLE("Irritable")
 }
 
+enum class MedicationEfficacy(val label: String) {
+    MUCHO_ALIVIO("Mucho alivio"),
+    ALIVIO_PARCIAL("Alivio parcial"),
+    SIN_CAMBIO("Sin cambio")
+}
+
 enum class ReliefLevel(val score: Int, val label: String) {
-    NONE(1, "Sin alivio"),
-    SLIGHT(2, "Alivio leve"),
-    MODERATE(3, "Alivio moderado"),
-    GOOD(4, "Buen alivio"),
-    GREAT(5, "Alivio completo")
+    NONE(1, "Sin cambio"),
+    SLIGHT(2, "Alivio parcial"),
+    MODERATE(3, "Alivio parcial"),
+    GOOD(4, "Mucho alivio"),
+    GREAT(5, "Mucho alivio");
+
+    val efficacy: MedicationEfficacy
+        get() = when (this) {
+            GOOD, GREAT -> MedicationEfficacy.MUCHO_ALIVIO
+            SLIGHT, MODERATE -> MedicationEfficacy.ALIVIO_PARCIAL
+            NONE -> MedicationEfficacy.SIN_CAMBIO
+        }
 }
 
 enum class MealTime(val label: String) {

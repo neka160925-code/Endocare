@@ -8,8 +8,10 @@ import com.example.ai.AiRecipeGenerator
 import com.example.ai.AiRecipeUiState
 import com.example.ai.WellnessAiAssistant
 import com.example.ai.WellnessAiUiState
+import com.example.auth.authStateFlow
 import com.example.data.BackupPayload
 import com.example.data.EndoCareRepository
+import com.example.data.LoveCornerRepository
 import com.example.data.MedicalVaultStorage
 import com.example.domain.ClinicalReportData
 import com.example.domain.ConsultationQuestionsEngine
@@ -37,17 +39,28 @@ import com.example.model.ReliefLevel
 import com.example.model.ThemePreference
 import android.app.DownloadManager
 import com.example.BuildConfig
+import com.example.model.CanvasBackgroundTheme
 import com.example.model.DEFAULT_GITHUB_REPO
+import com.example.model.LoveCard
+import com.example.reminders.LoveCornerNotificationHelper
 import com.example.reminders.ReminderScheduler
+import com.example.ui.screens.isRomanticSecretCode
+import com.example.ui.screens.isSenderMasterCode
 import com.example.update.ApkDownloadState
 import com.example.update.GitHubReleaseInfo
 import com.example.update.GitHubUpdateManager
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -56,6 +69,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+sealed interface LoveCornerWallUiState {
+    data object Loading : LoveCornerWallUiState
+    data class Success(val cards: List<LoveCard>) : LoveCornerWallUiState
+    data class Error(val message: String) : LoveCornerWallUiState
+}
 
 data class EndoCareUiState(
     val isLoading: Boolean = true,
@@ -79,7 +98,13 @@ data class EndoCareUiState(
     val showUpdateDialog: Boolean = false,
     val isCheckingUpdates: Boolean = false,
     val updateFeedback: String? = null,
-    val apkDownloadState: ApkDownloadState = ApkDownloadState.Idle
+    val apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
+    val showLoveCorner: Boolean = false,
+    val isLoveCornerSenderMode: Boolean = false,
+    val firebaseUserUid: String? = null,
+    val isSendingLoveCard: Boolean = false,
+    val loveCornerWallState: LoveCornerWallUiState = LoveCornerWallUiState.Loading,
+    val unseenSurpriseCard: LoveCard? = null
 ) {
     val effectiveAppVersion: String
         get() = GitHubUpdateManager.effectiveInstalledVersion(
@@ -116,6 +141,7 @@ data class EndoCareUiState(
 class EndoCareViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = EndoCareRepository(application.applicationContext)
+    private val loveCornerRepository by lazy { LoveCornerRepository(application.applicationContext) }
     private val wellnessAiAssistant by lazy { WellnessAiAssistant() }
     private val aiRecipeGenerator by lazy { AiRecipeGenerator() }
 
@@ -129,6 +155,13 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     private val aiRecipeStateFlow = MutableStateFlow<AiRecipeUiState>(AiRecipeUiState.Idle)
     private val showRomanticSurpriseFlow = MutableStateFlow(false)
     private val showHardDayModeFlow = MutableStateFlow(false)
+    private val showLoveCornerFlow = MutableStateFlow(false)
+    private val isLoveCornerSenderModeFlow = MutableStateFlow(false)
+    private val firebaseUserUidFlow = MutableStateFlow<String?>(null)
+    private val isSendingLoveCardFlow = MutableStateFlow(false)
+    private val loveCornerWallStateFlow = MutableStateFlow<LoveCornerWallUiState>(LoveCornerWallUiState.Loading)
+    private val pendingSurpriseCardFlow = MutableStateFlow<LoveCard?>(null)
+    private val loveCornerRetryTriggerFlow = MutableStateFlow(0)
 
     private var aiJob: Job? = null
     private var aiRecipeJob: Job? = null
@@ -145,6 +178,33 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val updateUiFlow = MutableStateFlow(UpdateUiState())
+
+    private data class LoveCornerUiBundle(
+        val showLoveCorner: Boolean,
+        val isSenderMode: Boolean,
+        val firebaseUserUid: String?,
+        val isSending: Boolean,
+        val wallState: LoveCornerWallUiState,
+        val unseenSurpriseCard: LoveCard?
+    )
+
+    private val loveCornerUiFlow = combine(
+        showLoveCornerFlow,
+        isLoveCornerSenderModeFlow,
+        firebaseUserUidFlow,
+        isSendingLoveCardFlow,
+        loveCornerWallStateFlow,
+        pendingSurpriseCardFlow
+    ) { values ->
+        LoveCornerUiBundle(
+            showLoveCorner = values[0] as Boolean,
+            isSenderMode = values[1] as Boolean,
+            firebaseUserUid = values[2] as String?,
+            isSending = values[3] as Boolean,
+            wallState = values[4] as LoveCornerWallUiState,
+            unseenSurpriseCard = values[5] as LoveCard?
+        )
+    }
 
     private data class NavLockState(
         val selectedDate: EndoDate,
@@ -197,7 +257,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    val uiState: StateFlow<EndoCareUiState> = combine(
+    private val combinedStateSources = combine(
         repository.dailyLogsFlow,
         repoMedicalFlow,
         repository.settingsFlow,
@@ -233,6 +293,20 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             updateFeedback = updateUi.updateFeedback,
             apkDownloadState = updateUi.apkDownloadState
         )
+    }
+
+    val uiState: StateFlow<EndoCareUiState> = combine(
+        combinedStateSources,
+        loveCornerUiFlow
+    ) { baseState, loveUi ->
+        baseState.copy(
+            showLoveCorner = loveUi.showLoveCorner,
+            isLoveCornerSenderMode = loveUi.isSenderMode,
+            firebaseUserUid = loveUi.firebaseUserUid,
+            isSendingLoveCard = loveUi.isSending,
+            loveCornerWallState = loveUi.wallState,
+            unseenSurpriseCard = loveUi.unseenSurpriseCard
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -254,6 +328,67 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             }
 
             checkForUpdates(manual = false)
+            LoveCornerNotificationHelper.schedulePeriodicCheck(getApplication())
+            startLoveCornerSyncObserver()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun startLoveCornerSyncObserver() {
+        viewModelScope.launch {
+            val firebaseReady = runCatching {
+                val appContext = getApplication<Application>().applicationContext
+                if (FirebaseApp.getApps(appContext).isEmpty()) {
+                    FirebaseApp.initializeApp(appContext)
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!firebaseReady) return@launch
+
+            runCatching {
+                combine(
+                    Firebase.auth.authStateFlow(),
+                    loveCornerRetryTriggerFlow
+                ) { user, _ -> user }.collectLatest { user ->
+                    firebaseUserUidFlow.value = user?.uid
+                    if (user == null) {
+                        loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
+                        return@collectLatest
+                    }
+
+                    loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
+                    try {
+                        loveCornerRepository.observeCards().collect { cards ->
+                            loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(cards)
+                            val newestUnseen = repository.findNewestUnseenLoveCard(cards)
+                            val latestMillis = cards.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L
+                            if (showLoveCornerFlow.value) {
+                                pendingSurpriseCardFlow.value = null
+                                if (latestMillis > 0L) {
+                                    repository.markLoveCardsSeen(latestMillis)
+                                }
+                            } else {
+                                pendingSurpriseCardFlow.value = newestUnseen
+                                if (newestUnseen != null) {
+                                    val unseenMillis = newestUnseen.createdAt?.toDate()?.time ?: 0L
+                                    if (unseenMillis > 0L &&
+                                        repository.shouldNotifyForLoveCard(newestUnseen.id, unseenMillis)
+                                    ) {
+                                        LoveCornerNotificationHelper.showNewLoveCardNotification(getApplication())
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
+                            e.localizedMessage ?: "No se pudo conectar al buzón privado."
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -682,9 +817,14 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun verifyPinAndUnlock(pin: String) {
-        if (com.example.ui.screens.isRomanticSecretCode(pin)) {
+        if (isRomanticSecretCode(pin)) {
             pinErrorFlow.value = null
             showRomanticSurpriseFlow.value = true
+            return
+        }
+        if (isSenderMasterCode(pin)) {
+            pinErrorFlow.value = null
+            openLoveCorner(senderMode = true)
             return
         }
         val storedHash = uiState.value.settings.pinHash
@@ -697,16 +837,114 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun submitSpecialCode(code: String): Boolean {
-        return if (com.example.ui.screens.isRomanticSecretCode(code)) {
-            showRomanticSurpriseFlow.value = true
+        return when {
+            isRomanticSecretCode(code) -> {
+                showRomanticSurpriseFlow.value = true
+                true
+            }
+            isSenderMasterCode(code) -> {
+                openLoveCorner(senderMode = true)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun closeRomanticSurprise() {
+        showRomanticSurpriseFlow.value = false
+    }
+
+    fun openLoveCorner(senderMode: Boolean = false) {
+        isLoveCornerSenderModeFlow.value = senderMode
+        showLoveCornerFlow.value = true
+        pendingSurpriseCardFlow.value = null
+        val currentCards = (loveCornerWallStateFlow.value as? LoveCornerWallUiState.Success)?.cards.orEmpty()
+        val latestMillis = currentCards.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L
+        if (latestMillis > 0L) {
+            viewModelScope.launch {
+                repository.markLoveCardsSeen(latestMillis)
+            }
+        }
+    }
+
+    fun saveSurpriseCardToMemories(card: LoveCard) {
+        pendingSurpriseCardFlow.value = null
+        val cardMillis = (card.createdAt?.toDate()?.time ?: 0L).coerceAtLeast(System.currentTimeMillis())
+        viewModelScope.launch {
+            repository.markLoveCardsSeen(cardMillis)
+            statusMessageFlow.value = "Guardado en tus recuerdos 💜"
+        }
+    }
+
+    fun openLoveCornerFromSurprise(card: LoveCard) {
+        val cardMillis = (card.createdAt?.toDate()?.time ?: 0L).coerceAtLeast(System.currentTimeMillis())
+        pendingSurpriseCardFlow.value = null
+        viewModelScope.launch {
+            repository.markLoveCardsSeen(cardMillis)
+        }
+        openLoveCorner(senderMode = false)
+    }
+
+    fun closeLoveCorner() {
+        showLoveCornerFlow.value = false
+        isLoveCornerSenderModeFlow.value = false
+    }
+
+    fun unlockLoveCornerSenderMode(code: String): Boolean {
+        return if (isSenderMasterCode(code)) {
+            isLoveCornerSenderModeFlow.value = true
             true
         } else {
             false
         }
     }
 
-    fun closeRomanticSurprise() {
-        showRomanticSurpriseFlow.value = false
+    fun exitLoveCornerSenderMode() {
+        isLoveCornerSenderModeFlow.value = false
+    }
+
+    fun retryLoveCornerSync() {
+        loveCornerRetryTriggerFlow.value += 1
+    }
+
+    fun sendLoveCard(
+        senderLabel: String,
+        canvasTheme: CanvasBackgroundTheme,
+        noteText: String,
+        drawingBase64: String?,
+        photoBase64: String?,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            isSendingLoveCardFlow.value = true
+            val result = loveCornerRepository.sendLoveCard(
+                senderLabel = senderLabel,
+                canvasTheme = canvasTheme,
+                noteText = noteText,
+                drawingBase64 = drawingBase64,
+                photoBase64 = photoBase64
+            )
+            isSendingLoveCardFlow.value = false
+            result.onSuccess { cardId ->
+                repository.recordSentLoveCardId(cardId)
+                onSuccess()
+            }.onFailure { err ->
+                statusMessageFlow.value =
+                    err.localizedMessage ?: "No se pudo enviar la tarjeta. Revisa tu conexión."
+            }
+        }
+    }
+
+    fun deleteLoveCard(cardId: String) {
+        viewModelScope.launch {
+            val result = loveCornerRepository.deleteLoveCard(cardId)
+            result.onSuccess {
+                statusMessageFlow.value = "Tarjeta eliminada del buzón"
+            }.onFailure { err ->
+                statusMessageFlow.value =
+                    err.localizedMessage ?: "No se pudo eliminar la tarjeta."
+            }
+        }
     }
 
     fun unlockWithBiometrics() {

@@ -117,10 +117,11 @@ object ClinicalReportExporter {
                 sb.appendLine(
                     String.format(
                         Locale.US,
-                        "• %s (%s): %d usos · Alivio promedio %.1f / 5",
+                        "• %s (%s): %d usos · Eficacia: %s · Promedio %.1f / 5",
                         med.name,
                         kind,
                         med.timesUsed,
+                        med.efficacySummary(),
                         med.averageRelief
                     )
                 )
@@ -367,10 +368,11 @@ object ClinicalReportExporter {
                 drawWrappedLine(
                     String.format(
                         Locale.US,
-                        "• %s (%s): %d registros · Nivel de alivio medio: %.1f / 5",
+                        "• %s (%s): %d registros · Eficacia: %s (promedio %.1f / 5)",
                         med.name,
                         tag,
                         med.timesUsed,
+                        med.efficacySummary(),
                         med.averageRelief
                     )
                 )

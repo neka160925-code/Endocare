@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -99,7 +100,8 @@ fun CycleScreen(
     onNotesChange: (String) -> Unit,
     onOpenSymptomsTab: () -> Unit,
     onOpenHardDayMode: () -> Unit,
-    onSubmitSpecialCode: (String) -> Boolean
+    onSubmitSpecialCode: (String) -> Boolean,
+    onOpenLoveCorner: () -> Unit = {}
 ) {
     val insights = uiState.cycleInsights
     val selectedLog = uiState.selectedLog
@@ -117,7 +119,8 @@ fun CycleScreen(
                 today = uiState.today,
                 insights = insights,
                 patientAlias = uiState.settings.patientAlias,
-                onSecretTripleTap = { showSpecialCodeDialog = true }
+                onSecretTripleTap = { showSpecialCodeDialog = true },
+                onOpenLoveCorner = onOpenLoveCorner
             )
         }
 
@@ -248,7 +251,7 @@ private fun SpecialCodeDialog(
                         code = it
                         invalidCode = false
                     },
-                    label = { Text("Código (ej. 05/07/25)") },
+                    label = { Text("Ingresa una fecha especial (DD/MM/AA)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -315,7 +318,8 @@ private fun CycleHeroHeader(
     today: EndoDate,
     insights: CycleInsights,
     patientAlias: String,
-    onSecretTripleTap: () -> Unit
+    onSecretTripleTap: () -> Unit,
+    onOpenLoveCorner: () -> Unit
 ) {
     var tapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
@@ -378,8 +382,33 @@ private fun CycleHeroHeader(
                             }
                             .testTag("cycle_hero_title")
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OfflinePrivacyPill()
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenLoveCorner,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_love_corner_button")
+                        ) {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MailOutline,
+                                    contentDescription = "Abrir Rincón N & K",
+                                    tint = CoralSecondary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(LavenderPrimary)
+                                )
+                            }
+                        }
+                        OfflinePrivacyPill()
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))

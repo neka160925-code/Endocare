@@ -555,4 +555,229 @@ class ExampleRobolectricTest {
         val wrappedActivity = android.content.ContextWrapper(android.content.ContextWrapper(activity))
         assertEquals(activity, wrappedActivity.findFragmentActivity())
     }
+
+    @Test
+    fun `medical glossary includes all six required endometriosis terms in plain spanish`() {
+        val entries = com.example.ui.screens.MedicalGlossaryCatalog.entries
+        val terms = entries.map { it.term.lowercase() }
+        val expectedTerms = listOf(
+            "endometrioma",
+            "adenomiosis",
+            "adherencias",
+            "suelo pélvico",
+            "ca-125",
+            "ultrasonido endovaginal"
+        )
+        expectedTerms.forEach { expected ->
+            assertTrue("Missing glossary term: $expected", terms.any { it.contains(expected) })
+        }
+        assertTrue(entries.all { it.plainExplanation.isNotBlank() && it.studyContext.isNotBlank() })
+    }
+
+    @Test
+    fun `medication efficacy breakdown summarizes mucho alivio parcial and sin cambio in clinical report`() {
+        val today = EndoDate(2026, 12, 6)
+        val logs = mapOf(
+            "2026-12-01" to DailyLog(
+                dateIso = "2026-12-01",
+                painLevel = 7,
+                medications = listOf(
+                    MedicationEntry("m1", "Naproxeno", "500mg", "08:00", ReliefLevel.GREAT, false),
+                    MedicationEntry("m2", "Paracetamol", "500mg", "14:00", ReliefLevel.NONE, false)
+                )
+            ),
+            "2026-12-03" to DailyLog(
+                dateIso = "2026-12-03",
+                painLevel = 6,
+                medications = listOf(
+                    MedicationEntry("m3", "Naproxeno", "500mg", "09:00", ReliefLevel.MODERATE, false),
+                    MedicationEntry("m4", "Naproxeno", "500mg", "20:00", ReliefLevel.GOOD, false)
+                )
+            )
+        )
+
+        val report = CycleAnalyticsEngine.buildThreeMonthClinicalReport(logs, "Karen", today)
+        val naproxeno = report.medicationStats.first { it.name == "Naproxeno" }
+        assertEquals(3, naproxeno.timesUsed)
+        assertEquals(2, naproxeno.muchReliefCount)
+        assertEquals(1, naproxeno.partialReliefCount)
+        assertEquals(0, naproxeno.noChangeCount)
+        assertTrue(naproxeno.efficacySummary().contains("Mucho alivio: 2"))
+        assertTrue(naproxeno.efficacySummary().contains("Alivio parcial: 1"))
+
+        val paracetamol = report.medicationStats.first { it.name == "Paracetamol" }
+        assertEquals(1, paracetamol.noChangeCount)
+        assertTrue(paracetamol.efficacySummary().contains("Sin cambio: 1"))
+
+        val plainText = ClinicalReportExporter.formatAsPlainText(report)
+        assertTrue(plainText.contains("Mucho alivio: 2"))
+        assertTrue(plainText.contains("Alivio parcial: 1"))
+        assertTrue(plainText.contains("Sin cambio: 1"))
+    }
+
+    @Test
+    fun `app shortcuts resources and intent actions resolve properly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Registrar dolor hoy", context.getString(R.string.shortcut_log_pain_long))
+        assertEquals("Modo Día Difícil 💜", context.getString(R.string.shortcut_hard_day_long))
+
+        val parser = context.resources.getXml(R.xml.shortcuts)
+        val actionsFound = mutableListOf<String>()
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "intent") {
+                val action = parser.getAttributeValue("http://schemas.android.com/apk/res/android", "action")
+                if (!action.isNullOrBlank()) actionsFound.add(action)
+            }
+            event = parser.next()
+        }
+        assertTrue(actionsFound.contains(MainActivity.ACTION_LOG_PAIN_TODAY))
+        assertTrue(actionsFound.contains(MainActivity.ACTION_HARD_DAY_MODE))
+
+        assertEquals(
+            MainActivity.ACTION_LOG_PAIN_TODAY,
+            MainActivity.extractShortcutAction(android.content.Intent(MainActivity.ACTION_LOG_PAIN_TODAY))
+        )
+        assertEquals(
+            MainActivity.ACTION_HARD_DAY_MODE,
+            MainActivity.extractShortcutAction(android.content.Intent(MainActivity.ACTION_HARD_DAY_MODE))
+        )
+        assertEquals(
+            null,
+            MainActivity.extractShortcutAction(android.content.Intent(android.content.Intent.ACTION_MAIN))
+        )
+        assertEquals(
+            MainActivity.ACTION_OPEN_LOVE_CORNER,
+            MainActivity.extractShortcutAction(android.content.Intent(MainActivity.ACTION_OPEN_LOVE_CORNER))
+        )
+    }
+
+    @Test
+    fun `love corner palette has 14 colors and role codes are distinct`() {
+        val colors = com.example.model.LoveCornerPalette.colors
+        assertEquals(14, colors.size)
+        assertEquals(14, colors.map { it.name }.distinct().size)
+
+        assertTrue(com.example.ui.screens.isRomanticSecretCode("05/07/25"))
+        assertFalse(com.example.ui.screens.isRomanticSecretCode("092505"))
+        assertTrue(com.example.ui.screens.isSenderMasterCode("092505"))
+        assertFalse(com.example.ui.screens.isSenderMasterCode("050725"))
+    }
+
+    @Test
+    fun `love card toCreateMap aligns with firestore rules and renders strokes`() {
+        val card = com.example.model.LoveCard(
+            id = "should_not_appear_in_create_map",
+            authorUid = "uid_123",
+            roomCode = com.example.model.LOVE_CORNER_ROOM_CODE,
+            senderLabel = "N ❤️",
+            canvasTheme = com.example.model.CanvasBackgroundTheme.NIGHT.wireValue,
+            noteText = "Te amo mucho, Karen",
+            drawingBase64 = "ZmFrZQ==",
+            photoBase64 = ""
+        )
+        val map = card.toCreateMap()
+        assertFalse(map.containsKey("id"))
+        assertFalse(map.containsKey("photoBase64"))
+        assertEquals("uid_123", map["authorUid"])
+        assertEquals(com.example.model.LOVE_CORNER_ROOM_CODE, map["roomCode"])
+        assertEquals("N ❤️", map["senderLabel"])
+        assertEquals("night", map["canvasTheme"])
+        assertEquals("Te amo mucho, Karen", map["noteText"])
+        assertTrue(map.containsKey("createdAt"))
+        assertTrue(map.containsKey("updatedAt"))
+
+        val strokes = listOf(
+            com.example.model.NormalizedStroke(
+                points = listOf(
+                    androidx.compose.ui.geometry.Offset(0.2f, 0.2f),
+                    androidx.compose.ui.geometry.Offset(0.8f, 0.8f)
+                ),
+                colorArgb = com.example.model.LoveCornerPalette.colors.first().argb,
+                widthRatio = com.example.model.BrushThickness.MEDIUM.relativeRatio,
+                isEraser = false
+            )
+        )
+        val renderedBase64 = com.example.export.LoveCornerImageUtils.renderStrokesToBase64(
+            strokes = strokes,
+            theme = com.example.model.CanvasBackgroundTheme.CREAM
+        )
+        assertNotNull(renderedBase64)
+        val decoded = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmap(renderedBase64)
+        assertNotNull(decoded)
+    }
+
+    @Test
+    fun `love corner notification deduplication ignores self sent and already seen cards`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        repo.markLoveCardsSeen(1_000L)
+        assertEquals(1_000L, repo.lastSeenLoveCardMillisFlow.first())
+
+        // Older or equal timestamp -> should NOT notify
+        assertFalse(repo.shouldNotifyForLoveCard("card_old", 900L))
+        assertFalse(repo.shouldNotifyForLoveCard("card_equal", 1_000L))
+
+        // Card sent by self -> should NOT notify
+        repo.recordSentLoveCardId("card_self", 2_000L)
+        assertFalse(repo.shouldNotifyForLoveCard("card_self", 2_100L))
+
+        // New incoming card -> notifies once, then deduplicates
+        assertTrue(repo.shouldNotifyForLoveCard("card_incoming", 3_000L))
+        assertFalse(repo.shouldNotifyForLoveCard("card_incoming", 3_000L))
+    }
+
+    @Test
+    fun `findNewestUnseenLoveCard detects unseen incoming message for home surprise popup`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        repo.markLoveCardsSeen(1_000L)
+        assertEquals(1_000L, repo.lastSeenBuzonTimestampFlow.first())
+
+        repo.recordSentLoveCardId("card_self", 2_500L)
+        val cards = listOf(
+            com.example.model.LoveCard(
+                id = "card_old",
+                createdAt = com.google.firebase.Timestamp(0, 500_000_000)
+            ),
+            com.example.model.LoveCard(
+                id = "card_self",
+                createdAt = com.google.firebase.Timestamp(2, 500_000_000)
+            ),
+            com.example.model.LoveCard(
+                id = "card_from_n",
+                senderLabel = "N ❤️",
+                noteText = "Sorpresa de hoy",
+                createdAt = com.google.firebase.Timestamp(4, 0)
+            )
+        )
+
+        val unseen = repo.findNewestUnseenLoveCard(cards)
+        assertNotNull(unseen)
+        assertEquals("card_from_n", unseen?.id)
+
+        repo.markLoveCardsSeen(4_000L)
+        assertEquals(null, repo.findNewestUnseenLoveCard(cards))
+
+        assertEquals(
+            "Para ti, con todo mi amor",
+            com.example.ui.screens.RomanticDedicationConfig.DEDICATION_TITLE
+        )
+        assertEquals(
+            "Esta app la hice pensando en cómo ayudarte y llevar un mejor control de tu ciclo; espero que cada vez que veas la app y las recomendaciones que te da, recuerdes lo mucho que te amo.",
+            com.example.ui.screens.RomanticDedicationConfig.DEDICATION_BODY
+        )
+        assertEquals(
+            "— N & K ❤️",
+            com.example.ui.screens.RomanticDedicationConfig.DEDICATION_SIGNATURE
+        )
+        assertEquals(
+            "Siempre que entres aquí quiero que veas algo bonito para alegrarte el día. Te amo ❤️",
+            com.example.ui.screens.RomanticDedicationConfig.LOVE_CORNER_WELCOME_BODY
+        )
+    }
 }
