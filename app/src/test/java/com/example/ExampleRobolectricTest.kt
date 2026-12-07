@@ -851,4 +851,47 @@ class ExampleRobolectricTest {
         assertTrue(regex.matches(newerId))
         assertTrue("Newer document ID must sort before older ID for limit(25)", newerId < olderId)
     }
+
+    @Test
+    fun `love corner drawing compresses strictly as JPEG under 250KB and 720px max width with 12s timeout`() = runTest {
+        assertEquals(12_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+        assertEquals(720, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_WIDTH_PX)
+        assertEquals(65, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
+
+        val strokes = listOf(
+            com.example.model.NormalizedStroke(
+                points = listOf(
+                    androidx.compose.ui.geometry.Offset(0.1f, 0.1f),
+                    androidx.compose.ui.geometry.Offset(0.5f, 0.8f),
+                    androidx.compose.ui.geometry.Offset(0.9f, 0.2f)
+                ),
+                colorArgb = com.example.model.LoveCornerPalette.colors[2].argb,
+                widthRatio = com.example.model.BrushThickness.THICK.relativeRatio,
+                isEraser = false
+            )
+        )
+        val base64 = com.example.export.LoveCornerImageUtils.renderStrokesToBase64Async(
+            strokes = strokes,
+            theme = com.example.model.CanvasBackgroundTheme.CREAM
+        )
+        assertNotNull(base64)
+        val rawBytes = android.util.Base64.decode(base64!!, android.util.Base64.NO_WRAP)
+        // Verify JPEG magic header 0xFF 0xD8 (never PNG)
+        assertEquals(0xFF.toByte(), rawBytes[0])
+        assertEquals(0xD8.toByte(), rawBytes[1])
+        assertTrue(rawBytes.size < 250 * 1024)
+        assertTrue(base64.length < 250 * 1024)
+
+        val decoded = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmap(base64)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.width <= 720)
+
+        val (finalDrawing, finalPhoto) = com.example.export.LoveCornerImageUtils.ensureCombinedPayloadUnder300Kb(
+            drawingBase64 = base64,
+            photoBase64 = base64,
+            noteText = "Nota de cariño para Karen"
+        )
+        val totalLen = (finalDrawing?.length ?: 0) + (finalPhoto?.length ?: 0)
+        assertTrue(totalLen <= com.example.export.LoveCornerImageUtils.MAX_TOTAL_DOCUMENT_BYTES)
+    }
 }

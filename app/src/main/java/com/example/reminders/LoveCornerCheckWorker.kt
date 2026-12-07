@@ -28,6 +28,7 @@ class LoveCornerCheckWorker(
     override suspend fun doWork(): Result {
         val currentUser = Firebase.auth.currentUser
         if (currentUser == null || currentUser.uid.isBlank()) {
+            LoveCornerNotificationHelper.scheduleOneMinuteCheck(applicationContext, immediate = false)
             return Result.success()
         }
 
@@ -45,11 +46,11 @@ class LoveCornerCheckWorker(
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
 
-            val latest = cards.firstOrNull()
-            if (latest != null && latest.id.isNotBlank()) {
-                val createdAtMillis = latest.createdAt?.toDate()?.time ?: 0L
-                val endoRepo = EndoCareRepository(applicationContext)
-                if (endoRepo.shouldNotifyForLoveCard(latest.id, createdAtMillis)) {
+            val endoRepo = EndoCareRepository(applicationContext)
+            val newestIncoming = endoRepo.findNewestUnseenLoveCard(cards)
+            if (newestIncoming != null && newestIncoming.id.isNotBlank()) {
+                val createdAtMillis = newestIncoming.createdAt?.toDate()?.time ?: 0L
+                if (endoRepo.shouldNotifyForLoveCard(newestIncoming.id, createdAtMillis)) {
                     LoveCornerNotificationHelper.showNewLoveCardNotification(applicationContext)
                 }
             }
@@ -60,6 +61,10 @@ class LoveCornerCheckWorker(
             handleFirestoreError(e, OperationType.LIST, LOVE_CORNER_COLLECTION)
             Log.w(TAG, "Background Love Corner check skipped/failed gracefully: ${e.message}")
             Result.success()
+        } finally {
+            if (!isStopped) {
+                LoveCornerNotificationHelper.scheduleOneMinuteCheck(applicationContext, immediate = false)
+            }
         }
     }
 

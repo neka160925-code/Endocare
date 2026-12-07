@@ -167,7 +167,8 @@ fun LoveCornerScreen(
         noteText: String,
         drawingBase64: String?,
         photoBase64: String?,
-        onSuccess: () -> Unit
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
     ) -> Unit,
     onDeleteLoveCard: (String) -> Unit,
     onRetrySync: () -> Unit
@@ -182,6 +183,8 @@ fun LoveCornerScreen(
     var showSenderKeyDialog by remember { mutableStateOf(false) }
     var authErrorText by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
+    var isPreparingUpload by remember { mutableStateOf(false) }
+    var sendErrorText by remember { mutableStateOf<String?>(null) }
 
     // Notification permission state for Android 13+
     var hasNotifPermission by remember {
@@ -226,20 +229,22 @@ fun LoveCornerScreen(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         isCompressingPhoto = true
+        sendErrorText = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                LoveCornerImageUtils.compressGalleryPhotoUnder350Kb(context, uri)
-            }
-            isCompressingPhoto = false
-            result.onSuccess { photo ->
-                compressedPhoto = photo
-                snackbarHostState.showSnackbar(
-                    "Foto optimizada (${photo.byteCount / 1024} KB)"
-                )
-            }.onFailure { err ->
-                snackbarHostState.showSnackbar(
-                    err.localizedMessage ?: "No se pudo preparar la foto."
-                )
+            try {
+                val result = LoveCornerImageUtils.compressGalleryPhotoForUpload(context, uri)
+                result.onSuccess { photo ->
+                    compressedPhoto = photo
+                    snackbarHostState.showSnackbar(
+                        "Foto optimizada (${photo.byteCount / 1024} KB)"
+                    )
+                }.onFailure { err ->
+                    val errMsg = err.localizedMessage ?: "No se pudo preparar la foto."
+                    sendErrorText = errMsg
+                    snackbarHostState.showSnackbar(errMsg)
+                }
+            } finally {
+                isCompressingPhoto = false
             }
         }
     }
@@ -439,30 +444,60 @@ fun LoveCornerScreen(
                                 )
                             },
                             onRemovePhoto = { compressedPhoto = null },
-                            isSending = isSending,
+                            isSending = isSending || isPreparingUpload,
+                            sendErrorText = sendErrorText,
                             onSend = {
+                                if (isSending || isPreparingUpload) return@DrawingStudioContent
+                                sendErrorText = null
                                 scope.launch {
-                                    val drawingBase64 = withContext(Dispatchers.IO) {
-                                        LoveCornerImageUtils.renderStrokesToBase64(
+                                    isPreparingUpload = true
+                                    try {
+                                        val drawingBase64 = LoveCornerImageUtils.renderStrokesToBase64Async(
                                             strokes = strokes.toList(),
                                             theme = canvasTheme
                                         )
-                                    }
-                                    onSendLoveCard(
-                                        senderLabel,
-                                        canvasTheme,
-                                        noteText,
-                                        drawingBase64,
-                                        compressedPhoto?.base64
-                                    ) {
-                                        strokes.clear()
-                                        activeStroke = null
-                                        noteText = ""
-                                        compressedPhoto = null
-                                        selectedTabIndex = 0
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Tarjeta enviada al buzón privado 💌")
-                                        }
+                                        val (finalDrawing, finalPhoto) =
+                                            LoveCornerImageUtils.ensureCombinedPayloadUnder300Kb(
+                                                drawingBase64 = drawingBase64,
+                                                photoBase64 = compressedPhoto?.base64,
+                                                noteText = noteText
+                                            )
+                                        isPreparingUpload = false
+                                        onSendLoveCard(
+                                            senderLabel,
+                                            canvasTheme,
+                                            noteText,
+                                            finalDrawing,
+                                            finalPhoto,
+                                            {
+                                                isPreparingUpload = false
+                                                strokes.clear()
+                                                activeStroke = null
+                                                noteText = ""
+                                                compressedPhoto = null
+                                                sendErrorText = null
+                                                selectedTabIndex = 0
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("💌 ¡Enviado con éxito a Karen!")
+                                                }
+                                            },
+                                            { errMsg ->
+                                                isPreparingUpload = false
+                                                sendErrorText = errMsg
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(errMsg)
+                                                }
+                                            }
+                                        )
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        val errMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                                            ?: "No se pudo preparar la tarjeta para enviar."
+                                        sendErrorText = errMsg
+                                        snackbarHostState.showSnackbar(errMsg)
+                                    } finally {
+                                        isPreparingUpload = false
                                     }
                                 }
                             }
@@ -1121,6 +1156,7 @@ private fun DrawingStudioContent(
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     isSending: Boolean,
+    sendErrorText: String?,
     onSend: () -> Unit
 ) {
     LazyColumn(
@@ -1548,7 +1584,7 @@ private fun DrawingStudioContent(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (isCompressingPhoto) "Comprimiendo foto…"
-                            else if (compressedPhoto == null) "Adjuntar foto (<350 KB)"
+                            else if (compressedPhoto == null) "Adjuntar foto (<250 KB)"
                             else "Cambiar foto (${compressedPhoto.byteCount / 1024} KB)"
                         )
                     }
@@ -1581,36 +1617,61 @@ private fun DrawingStudioContent(
             }
         }
 
-        // Send card button
+        // Send card button + inline error banner
         item {
             val hasContent = strokes.isNotEmpty() || noteText.isNotBlank() || compressedPhoto != null
-            Button(
-                onClick = onSend,
-                enabled = firebaseUserUid != null && hasContent && !isSending && !isCompressingPhoto,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("send_love_card_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CoralSecondary,
-                    contentColor = Color(0xFF2B0B0B)
-                )
-            ) {
-                if (isSending) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!sendErrorText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoralSecondary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, CoralSecondary.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = sendErrorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoralSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+                if (firebaseUserUid == null) {
+                    Text(
+                        text = "Conecta tu cuenta de Google arriba para poder enviar tarjetas al buzón.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Enviando al buzón…")
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                }
+                Button(
+                    onClick = onSend,
+                    enabled = firebaseUserUid != null && hasContent && !isSending && !isCompressingPhoto,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("send_love_card_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoralSecondary,
+                        contentColor = Color(0xFF2B0B0B)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Enviar al Rincón N & K 💌")
+                ) {
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Enviando al buzón…")
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Enviar al Rincón N & K 💌")
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))

@@ -1,9 +1,14 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -44,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -169,6 +176,26 @@ private fun EndoCareAppRoot(
         (!uiState.settings.isSecurityConfigured || uiState.isUnlocked)
     val rootContext = LocalContext.current
     val rootScope = rememberCoroutineScope()
+    var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(canHandleShortcut) {
+        if (canHandleShortcut &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPromptedNotificationPermission
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                rootContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                hasPromptedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(canHandleShortcut) {
         if (canHandleShortcut && uiState.firebaseUserUid == null) {
@@ -199,7 +226,17 @@ private fun EndoCareAppRoot(
             onClose = viewModel::closeLoveCorner,
             onUnlockSenderMode = viewModel::unlockLoveCornerSenderMode,
             onExitSenderMode = viewModel::exitLoveCornerSenderMode,
-            onSendLoveCard = viewModel::sendLoveCard,
+            onSendLoveCard = { sender, theme, note, drawing, photo, onSuccess, onError ->
+                viewModel.sendLoveCard(
+                    senderLabel = sender,
+                    canvasTheme = theme,
+                    noteText = note,
+                    drawingBase64 = drawing,
+                    photoBase64 = photo,
+                    onSuccess = onSuccess,
+                    onError = onError
+                )
+            },
             onDeleteLoveCard = viewModel::deleteLoveCard,
             onRetrySync = viewModel::retryLoveCornerSync
         )

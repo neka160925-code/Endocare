@@ -325,7 +325,9 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             }
 
             checkForUpdates(manual = false)
+            LoveCornerNotificationHelper.ensureNotificationChannel(getApplication())
             LoveCornerNotificationHelper.schedulePeriodicCheck(getApplication())
+            LoveCornerNotificationHelper.scheduleOneMinuteCheck(getApplication(), immediate = true)
             startLoveCornerSyncObserver()
         }
     }
@@ -910,24 +912,39 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         noteText: String,
         drawingBase64: String?,
         photoBase64: String?,
-        onSuccess: () -> Unit
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit = {}
     ) {
+        isSendingLoveCardFlow.value = true
         viewModelScope.launch {
-            isSendingLoveCardFlow.value = true
-            val result = loveCornerRepository.sendLoveCard(
-                senderLabel = senderLabel,
-                canvasTheme = canvasTheme,
-                noteText = noteText,
-                drawingBase64 = drawingBase64,
-                photoBase64 = photoBase64
-            )
-            isSendingLoveCardFlow.value = false
-            result.onSuccess { cardId ->
-                repository.recordSentLoveCardId(cardId)
-                onSuccess()
-            }.onFailure { err ->
-                statusMessageFlow.value =
-                    err.localizedMessage ?: "No se pudo enviar la tarjeta. Revisa tu conexión."
+            try {
+                val result = loveCornerRepository.sendLoveCard(
+                    senderLabel = senderLabel,
+                    canvasTheme = canvasTheme,
+                    noteText = noteText,
+                    drawingBase64 = drawingBase64,
+                    photoBase64 = photoBase64
+                )
+                isSendingLoveCardFlow.value = false
+                result.onSuccess { cardId ->
+                    repository.recordSentLoveCardId(cardId)
+                    onSuccess()
+                }.onFailure { err ->
+                    val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: err.message?.takeIf { it.isNotBlank() }
+                        ?: "No se pudo enviar la tarjeta. Revisa tu conexión."
+                    statusMessageFlow.value = message
+                    onError(message)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Ocurrió un error al enviar la tarjeta."
+                statusMessageFlow.value = message
+                onError(message)
+            } finally {
+                isSendingLoveCardFlow.value = false
             }
         }
     }

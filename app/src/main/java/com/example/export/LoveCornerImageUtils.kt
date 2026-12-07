@@ -40,8 +40,12 @@ data class CompressedPhotoResult(
 
 object LoveCornerImageUtils {
 
-    const val MAX_PHOTO_BYTES = 345 * 1024 // < 350 KB
-    const val MAX_DRAWING_BASE64_CHARS = 340_000
+    const val MAX_UPLOAD_WIDTH_PX = 720
+    const val JPEG_UPLOAD_QUALITY = 65
+    const val MAX_SINGLE_MEDIA_BASE64_CHARS = 245 * 1024 // < 250 KB
+    const val MAX_TOTAL_DOCUMENT_BYTES = 295 * 1024 // < 300 KB total doc budget
+    const val MAX_PHOTO_BYTES = 180 * 1024 // ~240 KB Base64 (< 250 KB)
+    const val MAX_DRAWING_BASE64_CHARS = MAX_SINGLE_MEDIA_BASE64_CHARS
 
     private val cacheSizeKb: Int =
         (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceIn(4096, 20480)
@@ -56,127 +60,232 @@ object LoveCornerImageUtils {
         return "${base64.length}_${base64.hashCode()}_${base64.take(24)}_${base64.takeLast(24)}"
     }
 
+    suspend fun renderStrokesToBase64Async(
+        strokes: List<NormalizedStroke>,
+        theme: CanvasBackgroundTheme
+    ): String? = withContext(Dispatchers.Default) {
+        renderStrokesToBase64(strokes = strokes, theme = theme)
+    }
+
     fun renderStrokesToBase64(
         strokes: List<NormalizedStroke>,
         theme: CanvasBackgroundTheme,
-        width: Int = 840,
-        height: Int = 600
+        width: Int = MAX_UPLOAD_WIDTH_PX,
+        height: Int = 514
     ): String? {
         if (strokes.isEmpty()) return null
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(theme.androidArgb)
-
-        val paint = Paint().apply {
-            isAntiAlias = true
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
+        val clampedW = width.coerceIn(1, MAX_UPLOAD_WIDTH_PX)
+        val clampedH = if (width > MAX_UPLOAD_WIDTH_PX) {
+            (height * (MAX_UPLOAD_WIDTH_PX.toFloat() / width.toFloat())).toInt().coerceAtLeast(1)
+        } else {
+            height.coerceAtLeast(1)
         }
 
-        strokes.forEach { stroke ->
-            if (stroke.points.isEmpty()) return@forEach
-            paint.color = if (stroke.isEraser) theme.androidArgb else stroke.colorArgb
-            paint.strokeWidth = (stroke.widthRatio * width).coerceAtLeast(3f)
+        val bitmap = Bitmap.createBitmap(clampedW, clampedH, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(theme.androidArgb)
 
-            if (stroke.points.size == 1) {
-                val p = stroke.points.first()
-                val fillPaint = Paint(paint).apply { style = Paint.Style.FILL }
-                canvas.drawCircle(p.x * width, p.y * height, paint.strokeWidth / 2f, fillPaint)
-            } else {
-                val path = Path()
-                val first = stroke.points.first()
-                path.moveTo(first.x * width, first.y * height)
-                for (i in 1 until stroke.points.size) {
-                    val prev = stroke.points[i - 1]
-                    val curr = stroke.points[i]
-                    val midX = ((prev.x + curr.x) / 2f) * width
-                    val midY = ((prev.y + curr.y) / 2f) * height
-                    path.quadTo(prev.x * width, prev.y * height, midX, midY)
+            val paint = Paint().apply {
+                isAntiAlias = true
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+
+            strokes.forEach { stroke ->
+                if (stroke.points.isEmpty()) return@forEach
+                paint.color = if (stroke.isEraser) theme.androidArgb else stroke.colorArgb
+                paint.strokeWidth = (stroke.widthRatio * clampedW).coerceAtLeast(3f)
+
+                if (stroke.points.size == 1) {
+                    val p = stroke.points.first()
+                    val fillPaint = Paint(paint).apply { style = Paint.Style.FILL }
+                    canvas.drawCircle(p.x * clampedW, p.y * clampedH, paint.strokeWidth / 2f, fillPaint)
+                } else {
+                    val path = Path()
+                    val first = stroke.points.first()
+                    path.moveTo(first.x * clampedW, first.y * clampedH)
+                    for (i in 1 until stroke.points.size) {
+                        val prev = stroke.points[i - 1]
+                        val curr = stroke.points[i]
+                        val midX = ((prev.x + curr.x) / 2f) * clampedW
+                        val midY = ((prev.y + curr.y) / 2f) * clampedH
+                        path.quadTo(prev.x * clampedW, prev.y * clampedH, midX, midY)
+                    }
+                    val last = stroke.points.last()
+                    path.lineTo(last.x * clampedW, last.y * clampedH)
+                    canvas.drawPath(path, paint)
                 }
-                val last = stroke.points.last()
-                path.lineTo(last.x * width, last.y * height)
-                canvas.drawPath(path, paint)
+            }
+
+            compressBitmapToJpegBase64(
+                source = bitmap,
+                maxWidthPx = MAX_UPLOAD_WIDTH_PX,
+                initialQuality = JPEG_UPLOAD_QUALITY,
+                maxBase64Chars = MAX_DRAWING_BASE64_CHARS
+            ).first
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
             }
         }
+    }
 
-        val pngBytes = ByteArrayOutputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
-        }
-        val pngBase64 = Base64.encodeToString(pngBytes, Base64.NO_WRAP)
-        if (pngBase64.length <= MAX_DRAWING_BASE64_CHARS) {
-            bitmap.recycle()
-            return pngBase64
-        }
+    suspend fun compressGalleryPhotoForUpload(
+        context: Context,
+        uri: Uri
+    ): Result<CompressedPhotoResult> {
+        val rawBitmap = withContext(Dispatchers.IO) {
+            decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_WIDTH_PX)
+        } ?: return Result.failure(IllegalStateException("No se pudo leer la foto seleccionada."))
 
-        // Fallback to high-quality JPEG if extremely complex drawing exceeds PNG budget
-        var quality = 88
-        var jpegBase64 = ""
-        while (quality >= 50) {
-            val bytes = ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                out.toByteArray()
-            }
-            jpegBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            if (jpegBase64.length <= MAX_DRAWING_BASE64_CHARS) break
-            quality -= 10
+        return withContext(Dispatchers.Default) {
+            compressBitmapToPhotoResult(rawBitmap)
         }
-        bitmap.recycle()
-        return jpegBase64.takeIf { it.isNotBlank() }
     }
 
     fun compressGalleryPhotoUnder350Kb(
         context: Context,
         uri: Uri
     ): Result<CompressedPhotoResult> = runCatching {
-        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = 1080)
+        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_WIDTH_PX)
             ?: error("No se pudo leer la foto seleccionada.")
+        compressBitmapToPhotoResult(rawBitmap).getOrThrow()
+    }
 
-        var workingBitmap = rawBitmap
-        var finalBytes: ByteArray = ByteArray(0)
+    private fun compressBitmapToPhotoResult(rawBitmap: Bitmap): Result<CompressedPhotoResult> = runCatching {
+        try {
+            val (base64, bytes) = compressBitmapToJpegBytesAndBase64(
+                source = rawBitmap,
+                maxWidthPx = MAX_UPLOAD_WIDTH_PX,
+                initialQuality = JPEG_UPLOAD_QUALITY,
+                maxBase64Chars = MAX_SINGLE_MEDIA_BASE64_CHARS
+            )
+            if (bytes.isEmpty()) {
+                error("No se pudo comprimir la imagen.")
+            }
+            val preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: rawBitmap
+            CompressedPhotoResult(
+                base64 = base64,
+                byteCount = bytes.size,
+                previewBitmap = preview
+            )
+        } finally {
+            if (!rawBitmap.isRecycled) {
+                rawBitmap.recycle()
+            }
+        }
+    }
 
+    suspend fun ensureCombinedPayloadUnder300Kb(
+        drawingBase64: String?,
+        photoBase64: String?,
+        noteText: String?
+    ): Pair<String?, String?> = withContext(Dispatchers.Default) {
+        val noteBytes = noteText?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        val overheadBytes = 1024 + noteBytes
+        val allowedMediaChars = (MAX_TOTAL_DOCUMENT_BYTES - overheadBytes).coerceAtLeast(80 * 1024)
+        val currentTotal = (drawingBase64?.length ?: 0) + (photoBase64?.length ?: 0)
+        if (currentTotal <= allowedMediaChars) {
+            return@withContext drawingBase64 to photoBase64
+        }
+
+        val hasBoth = !drawingBase64.isNullOrBlank() && !photoBase64.isNullOrBlank()
+        val eachBudget = if (hasBoth) (allowedMediaChars / 2) else allowedMediaChars
+
+        val shrunkDrawing = drawingBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+            if (b64.length <= eachBudget) b64
+            else recompressBase64Jpeg(b64, maxWidthPx = 600, maxBase64Chars = eachBudget)
+        }
+        val shrunkPhoto = photoBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+            if (b64.length <= eachBudget) b64
+            else recompressBase64Jpeg(b64, maxWidthPx = 600, maxBase64Chars = eachBudget)
+        }
+        shrunkDrawing to shrunkPhoto
+    }
+
+    private fun recompressBase64Jpeg(
+        base64: String,
+        maxWidthPx: Int,
+        maxBase64Chars: Int
+    ): String {
+        val decoded = decodeBase64ToBitmap(base64) ?: return base64
+        return try {
+            compressBitmapToJpegBase64(
+                source = decoded,
+                maxWidthPx = maxWidthPx,
+                initialQuality = 55,
+                maxBase64Chars = maxBase64Chars
+            ).first.ifBlank { base64 }
+        } finally {
+            if (!decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+    }
+
+    private fun compressBitmapToJpegBase64(
+        source: Bitmap,
+        maxWidthPx: Int,
+        initialQuality: Int,
+        maxBase64Chars: Int
+    ): Pair<String, Int> {
+        val (base64, bytes) = compressBitmapToJpegBytesAndBase64(
+            source = source,
+            maxWidthPx = maxWidthPx,
+            initialQuality = initialQuality,
+            maxBase64Chars = maxBase64Chars
+        )
+        return base64 to bytes.size
+    }
+
+    private fun compressBitmapToJpegBytesAndBase64(
+        source: Bitmap,
+        maxWidthPx: Int,
+        initialQuality: Int,
+        maxBase64Chars: Int
+    ): Pair<String, ByteArray> {
+        var workingBitmap = resizeToMaxWidth(source, maxWidthPx)
+        var finalBytes = ByteArray(0)
+        var finalBase64 = ""
+
+        val qualitySteps = listOf(initialQuality.coerceIn(30, 65), 55, 45, 35)
         for (scaleAttempt in 0 until 4) {
-            val qualities = listOf(88, 76, 64, 52, 42, 32)
-            for (q in qualities) {
+            for (q in qualitySteps) {
                 val candidate = ByteArrayOutputStream().use { out ->
                     workingBitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
                     out.toByteArray()
                 }
+                val candidateBase64 = Base64.encodeToString(candidate, Base64.NO_WRAP)
                 finalBytes = candidate
-                if (candidate.size <= MAX_PHOTO_BYTES) {
+                finalBase64 = candidateBase64
+                if (candidateBase64.length <= maxBase64Chars) {
                     break
                 }
             }
-            if (finalBytes.size <= MAX_PHOTO_BYTES) break
-            val nextW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(320)
-            val nextH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(320)
+            if (finalBase64.length <= maxBase64Chars) break
+
+            val nextW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(280)
+            val nextH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(200)
             val scaled = Bitmap.createScaledBitmap(workingBitmap, nextW, nextH, true)
-            if (workingBitmap !== rawBitmap) {
+            if (workingBitmap !== source && !workingBitmap.isRecycled) {
                 workingBitmap.recycle()
             }
             workingBitmap = scaled
         }
 
-        if (finalBytes.isEmpty()) {
-            error("No se pudo comprimir la imagen.")
-        }
-
-        val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
-        val preview = BitmapFactory.decodeByteArray(finalBytes, 0, finalBytes.size)
-            ?: workingBitmap
-        if (workingBitmap !== preview) {
+        if (workingBitmap !== source && !workingBitmap.isRecycled) {
             workingBitmap.recycle()
         }
-        if (rawBitmap !== preview && !rawBitmap.isRecycled) {
-            rawBitmap.recycle()
-        }
+        return finalBase64 to finalBytes
+    }
 
-        CompressedPhotoResult(
-            base64 = base64,
-            byteCount = finalBytes.size,
-            previewBitmap = preview
-        )
+    private fun resizeToMaxWidth(source: Bitmap, maxWidthPx: Int): Bitmap {
+        if (source.width <= maxWidthPx || source.width <= 0) return source
+        val ratio = maxWidthPx.toFloat() / source.width.toFloat()
+        val targetH = (source.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, maxWidthPx, targetH, true)
     }
 
     private fun decodeScaledBitmapFromUri(

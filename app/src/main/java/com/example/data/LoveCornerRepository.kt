@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.export.LoveCornerImageUtils
 import com.example.model.CanvasBackgroundTheme
 import com.example.model.LOVE_CORNER_COLLECTION
 import com.example.model.LOVE_CORNER_ROOM_CODE
@@ -15,13 +16,18 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class LoveCornerRepository(
     private val db: FirebaseFirestore,
@@ -83,17 +89,26 @@ class LoveCornerRepository(
             require(cleanSender.isNotEmpty()) { "El nombre de quien envía no puede estar vacío." }
 
             val cleanNote = noteText.trim().take(1500).takeIf { it.isNotEmpty() }
-            val cleanDrawing = drawingBase64?.takeIf { it.isNotBlank() }
-            val cleanPhoto = photoBase64?.takeIf { it.isNotBlank() }
+            val (boundedDrawing, boundedPhoto) = LoveCornerImageUtils.ensureCombinedPayloadUnder300Kb(
+                drawingBase64 = drawingBase64?.takeIf { it.isNotBlank() },
+                photoBase64 = photoBase64?.takeIf { it.isNotBlank() },
+                noteText = cleanNote
+            )
+            val cleanDrawing = boundedDrawing?.takeIf { it.isNotBlank() }
+            val cleanPhoto = boundedPhoto?.takeIf { it.isNotBlank() }
 
             require(cleanNote != null || cleanDrawing != null || cleanPhoto != null) {
                 "Agrega un dibujo, una foto o una nota antes de enviar."
             }
-            require((cleanDrawing?.length ?: 0) <= 350_000) {
-                "El dibujo supera el tamaño permitido."
+            require((cleanDrawing?.length ?: 0) <= LoveCornerImageUtils.MAX_SINGLE_MEDIA_BASE64_CHARS) {
+                "El dibujo supera el tamaño permitido (<250 KB)."
             }
-            require((cleanPhoto?.length ?: 0) <= 480_000) {
-                "La foto comprimida supera el límite permitido (<350 KB)."
+            require((cleanPhoto?.length ?: 0) <= LoveCornerImageUtils.MAX_SINGLE_MEDIA_BASE64_CHARS) {
+                "La foto comprimida supera el límite permitido (<250 KB)."
+            }
+            val totalMediaChars = (cleanDrawing?.length ?: 0) + (cleanPhoto?.length ?: 0) + (cleanNote?.length ?: 0)
+            require(totalMediaChars <= LoveCornerImageUtils.MAX_TOTAL_DOCUMENT_BYTES) {
+                "La tarjeta completa supera los 300 KB permitidos."
             }
 
             val docRef = db.collection(LOVE_CORNER_COLLECTION)
@@ -108,8 +123,36 @@ class LoveCornerRepository(
                 drawingBase64 = cleanDrawing,
                 photoBase64 = cleanPhoto
             )
-            docRef.set(card.toCreateMap()).await()
+            val payload = card.toCreateMap()
+            withTimeout(UPLOAD_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Unit> { continuation ->
+                    docRef.set(payload)
+                        .addOnSuccessListener {
+                            if (continuation.isActive) {
+                                continuation.resume(Unit)
+                            }
+                        }
+                        .addOnFailureListener { exception ->
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(exception)
+                            }
+                        }
+                        .addOnCanceledListener {
+                            if (continuation.isActive) {
+                                continuation.cancel()
+                            }
+                        }
+                }
+            }
             Result.success(docRef.id)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(
+                IllegalStateException(
+                    "La subida tardó más de 12 segundos. Verifica tu conexión a internet e intenta de nuevo.",
+                    e
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -135,6 +178,7 @@ class LoveCornerRepository(
 
     companion object {
         const val LOVE_CORNER_QUERY_LIMIT = 25L
+        const val UPLOAD_TIMEOUT_MS = 12_000L
 
         fun generateChronologicalDescDocId(
             nowMillis: Long = System.currentTimeMillis()

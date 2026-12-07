@@ -30,6 +30,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     ReminderScheduler.syncAll(context.applicationContext, reminders)
                     ReminderScheduler.syncAllAppointments(context.applicationContext, appointments)
                     LoveCornerNotificationHelper.schedulePeriodicCheck(context.applicationContext)
+                    LoveCornerNotificationHelper.scheduleOneMinuteCheck(context.applicationContext, immediate = true)
                 } finally {
                     pendingResult.finish()
                 }
