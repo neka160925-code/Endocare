@@ -43,6 +43,7 @@ object LoveCornerImageUtils {
     const val MAX_UPLOAD_WIDTH_PX = 720
     const val JPEG_UPLOAD_QUALITY = 65
     const val MAX_SINGLE_MEDIA_BASE64_CHARS = 245 * 1024 // < 250 KB
+    const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 115 * 1024 // ~85 KB JPEG para subida rápida
     const val MAX_TOTAL_DOCUMENT_BYTES = 295 * 1024 // < 300 KB total doc budget
     const val MAX_PHOTO_BYTES = 180 * 1024 // ~240 KB Base64 (< 250 KB)
     const val MAX_DRAWING_BASE64_CHARS = MAX_SINGLE_MEDIA_BASE64_CHARS
@@ -155,24 +156,25 @@ object LoveCornerImageUtils {
     }
 
     private fun compressBitmapToPhotoResult(rawBitmap: Bitmap): Result<CompressedPhotoResult> = runCatching {
+        var preview: Bitmap? = null
         try {
             val (base64, bytes) = compressBitmapToJpegBytesAndBase64(
                 source = rawBitmap,
                 maxWidthPx = MAX_UPLOAD_WIDTH_PX,
                 initialQuality = JPEG_UPLOAD_QUALITY,
-                maxBase64Chars = MAX_SINGLE_MEDIA_BASE64_CHARS
+                maxBase64Chars = MAX_PHOTO_UPLOAD_BASE64_CHARS
             )
-            if (bytes.isEmpty()) {
+            if (bytes.isEmpty() || base64.isBlank()) {
                 error("No se pudo comprimir la imagen.")
             }
-            val preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: rawBitmap
+            preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: rawBitmap
             CompressedPhotoResult(
                 base64 = base64,
                 byteCount = bytes.size,
                 previewBitmap = preview
             )
         } finally {
-            if (!rawBitmap.isRecycled) {
+            if (preview !== rawBitmap && !rawBitmap.isRecycled) {
                 rawBitmap.recycle()
             }
         }

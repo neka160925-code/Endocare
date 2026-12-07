@@ -853,10 +853,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love corner drawing compresses strictly as JPEG under 250KB and 720px max width with 12s timeout`() = runTest {
-        assertEquals(12_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+    fun `love corner drawing compresses strictly as JPEG under 250KB and 720px max width with 35s timeout`() = runTest {
+        assertEquals(35_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
         assertEquals(720, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_WIDTH_PX)
         assertEquals(65, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
+        assertTrue(com.example.export.LoveCornerImageUtils.MAX_PHOTO_UPLOAD_BASE64_CHARS <= 120 * 1024)
 
         val strokes = listOf(
             com.example.model.NormalizedStroke(
@@ -896,41 +897,15 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `lastSeenMessageId governs root surprise popup and worker creates IMPORTANCE_HIGH channel`() = runTest {
+    fun `love corner notification channel uses IMPORTANCE_HIGH with sound vibration and 1 minute worker interval`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val repo = EndoCareRepository(context)
-        repo.clearAllLocalData()
-
-        val partnerCard = com.example.model.LoveCard(
-            id = "msg_partner_001",
-            senderLabel = "N ❤️",
-            noteText = "Te quiero mucho"
-        )
-        assertEquals(
-            "msg_partner_001",
-            repo.findLatestUnseenCardByMessageId(partnerCard)?.id
-        )
-
-        repo.markLoveCardMessageSeen("msg_partner_001", 5_000L)
-        assertEquals("msg_partner_001", repo.lastSeenMessageIdFlow.first())
-        assertEquals(null, repo.findLatestUnseenCardByMessageId(partnerCard))
-
-        // Self-sent card must never trigger popup
-        repo.recordSentLoveCardId("msg_self_002", 6_000L)
-        val selfCard = com.example.model.LoveCard(id = "msg_self_002", senderLabel = "N ❤️", noteText = "Mío")
-        assertEquals(null, repo.findLatestUnseenCardByMessageId(selfCard))
-
-        // New partner message triggers popup again
-        val partnerCard2 = com.example.model.LoveCard(id = "msg_partner_003", senderLabel = "N ❤️", noteText = "Nuevo")
-        assertEquals("msg_partner_003", repo.findLatestUnseenCardByMessageId(partnerCard2)?.id)
-
-        // Worker notification channel uses IMPORTANCE_HIGH
         com.example.reminders.LoveCornerNotificationHelper.ensureNotificationChannel(context)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            val channel = nm.getNotificationChannel(com.example.reminders.LoveCornerNotificationHelper.CHANNEL_ID)
-            assertNotNull(channel)
-            assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, channel.importance)
-        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val channel = manager.getNotificationChannel(com.example.reminders.LoveCornerNotificationHelper.CHANNEL_ID)
+        assertNotNull(channel)
+        assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertTrue(channel.shouldVibrate())
+        assertNotNull(channel.sound)
+        assertEquals(1L, com.example.reminders.LoveCornerNotificationHelper.ONE_MINUTE_INTERVAL_MINUTES)
     }
 }

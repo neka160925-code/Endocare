@@ -180,7 +180,7 @@ class LoveCornerRepository(
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(
                 IllegalStateException(
-                    "La subida tardó más de 12 segundos. Verifica tu conexión a internet e intenta de nuevo.",
+                    "La subida tardó más de 35 segundos. Verifica tu conexión a internet e intenta de nuevo.",
                     e
                 )
             )
@@ -209,7 +209,7 @@ class LoveCornerRepository(
 
     companion object {
         const val LOVE_CORNER_QUERY_LIMIT = 25L
-        const val UPLOAD_TIMEOUT_MS = 12_000L
+        const val UPLOAD_TIMEOUT_MS = 35_000L
 
         fun generateChronologicalDescDocId(
             nowMillis: Long = System.currentTimeMillis()
