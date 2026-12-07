@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class LoveCornerRepository(
     private val db: FirebaseFirestore,
@@ -42,6 +43,7 @@ class LoveCornerRepository(
         emitAll(
             db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
+                .limit(LOVE_CORNER_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -94,7 +96,8 @@ class LoveCornerRepository(
                 "La foto comprimida supera el límite permitido (<350 KB)."
             }
 
-            val docRef = db.collection(LOVE_CORNER_COLLECTION).document()
+            val docRef = db.collection(LOVE_CORNER_COLLECTION)
+                .document(generateChronologicalDescDocId())
             docPath = docRef.path
             val card = LoveCard(
                 authorUid = uid,
@@ -127,6 +130,21 @@ class LoveCornerRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
+        }
+    }
+
+    companion object {
+        const val LOVE_CORNER_QUERY_LIMIT = 25L
+
+        fun generateChronologicalDescDocId(
+            nowMillis: Long = System.currentTimeMillis()
+        ): String {
+            val inverted = (9_999_999_999_999L - nowMillis)
+                .coerceAtLeast(0L)
+                .toString()
+                .padStart(13, '0')
+            val suffix = UUID.randomUUID().toString().replace("-", "").take(8)
+            return "${inverted}_$suffix"
         }
     }
 }

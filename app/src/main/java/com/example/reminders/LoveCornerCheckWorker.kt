@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.EndoCareRepository
+import com.example.data.LoveCornerRepository
 import com.example.data.OperationType
 import com.example.data.handleFirestoreError
 import com.example.model.LOVE_CORNER_COLLECTION
@@ -35,6 +36,7 @@ class LoveCornerCheckWorker(
             val db = FirebaseFirestore.getInstance(dbId)
             val snapshot = db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
+                .limit(LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
                 .get()
                 .await()
 

@@ -18,10 +18,13 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import android.util.LruCache
 import com.example.model.CanvasBackgroundTheme
 import com.example.model.LoveCard
 import com.example.model.NormalizedStroke
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -39,6 +42,19 @@ object LoveCornerImageUtils {
 
     const val MAX_PHOTO_BYTES = 345 * 1024 // < 350 KB
     const val MAX_DRAWING_BASE64_CHARS = 340_000
+
+    private val cacheSizeKb: Int =
+        (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceIn(4096, 20480)
+
+    private val bitmapLruCache = object : LruCache<String, Bitmap>(cacheSizeKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    private fun cacheKey(base64: String): String {
+        return "${base64.length}_${base64.hashCode()}_${base64.take(24)}_${base64.takeLast(24)}"
+    }
 
     fun renderStrokesToBase64(
         strokes: List<NormalizedStroke>,
@@ -198,6 +214,28 @@ object LoveCornerImageUtils {
         return context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, opts)
         }
+    }
+
+    fun getCachedBitmap(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        val key = cacheKey(base64)
+        return bitmapLruCache.get(key)?.takeUnless { it.isRecycled }
+    }
+
+    suspend fun decodeBase64ToBitmapAsync(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        val key = cacheKey(base64)
+        bitmapLruCache.get(key)?.takeUnless { it.isRecycled }?.let { return it }
+        return withContext(Dispatchers.Default) {
+            bitmapLruCache.get(key)?.takeUnless { it.isRecycled }?.let { return@withContext it }
+            decodeBase64ToBitmap(base64)?.also { decoded ->
+                bitmapLruCache.put(key, decoded)
+            }
+        }
+    }
+
+    fun clearBitmapCache() {
+        bitmapLruCache.evictAll()
     }
 
     fun decodeBase64ToBitmap(base64: String?): Bitmap? {

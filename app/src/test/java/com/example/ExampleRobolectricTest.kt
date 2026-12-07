@@ -808,4 +808,47 @@ class ExampleRobolectricTest {
         assertEquals(cachedFile.absolutePath, result.getOrNull()?.absolutePath)
         cachedFile.delete()
     }
+
+    @Test
+    fun `love corner async bitmap decoder caches bitmaps in LruCache off main thread`() = runTest {
+        com.example.export.LoveCornerImageUtils.clearBitmapCache()
+        val strokes = listOf(
+            com.example.model.NormalizedStroke(
+                points = listOf(
+                    androidx.compose.ui.geometry.Offset(0.15f, 0.25f),
+                    androidx.compose.ui.geometry.Offset(0.85f, 0.75f)
+                ),
+                colorArgb = com.example.model.LoveCornerPalette.colors.first().argb,
+                widthRatio = com.example.model.BrushThickness.FINE.relativeRatio,
+                isEraser = false
+            )
+        )
+        val base64 = com.example.export.LoveCornerImageUtils.renderStrokesToBase64(
+            strokes = strokes,
+            theme = com.example.model.CanvasBackgroundTheme.NIGHT
+        )
+        assertNotNull(base64)
+        assertEquals(null, com.example.export.LoveCornerImageUtils.getCachedBitmap(base64))
+
+        val firstDecode = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmapAsync(base64)
+        assertNotNull(firstDecode)
+
+        val cached = com.example.export.LoveCornerImageUtils.getCachedBitmap(base64)
+        assertNotNull(cached)
+        assertTrue(firstDecode === cached)
+
+        val secondDecode = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmapAsync(base64)
+        assertTrue(firstDecode === secondDecode)
+    }
+
+    @Test
+    fun `love corner repository limits query to 25 and generates valid descending doc ids`() {
+        assertEquals(25L, com.example.data.LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
+        val olderId = com.example.data.LoveCornerRepository.generateChronologicalDescDocId(1_700_000_000_000L)
+        val newerId = com.example.data.LoveCornerRepository.generateChronologicalDescDocId(1_700_000_005_000L)
+        val regex = Regex("^[a-zA-Z0-9_\\-]+$")
+        assertTrue(regex.matches(olderId))
+        assertTrue(regex.matches(newerId))
+        assertTrue("Newer document ID must sort before older ID for limit(25)", newerId < olderId)
+    }
 }

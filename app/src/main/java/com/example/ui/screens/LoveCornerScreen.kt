@@ -86,11 +86,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -100,13 +102,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -116,11 +121,15 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.auth.GoogleAuthHelper
 import com.example.export.CompressedPhotoResult
 import com.example.export.LoveCornerImageUtils
@@ -400,6 +409,14 @@ fun LoveCornerScreen(
                             },
                             onStrokeMove = { pt ->
                                 activeStroke = activeStroke?.let { curr ->
+                                    val last = curr.points.lastOrNull()
+                                    if (last != null) {
+                                        val dx = pt.x - last.x
+                                        val dy = pt.y - last.y
+                                        if (dx * dx + dy * dy < 0.000009f) {
+                                            return@let curr
+                                        }
+                                    }
                                     curr.copy(points = curr.points + pt)
                                 }
                             },
@@ -926,18 +943,34 @@ private fun GoogleSyncSignInCard(
 }
 
 @Composable
+private fun rememberDecodedBase64Image(base64: String?): ImageBitmap? {
+    val cachedInitial = remember(base64) {
+        LoveCornerImageUtils.getCachedBitmap(base64)?.asImageBitmap()
+    }
+    val decodedImage by produceState<ImageBitmap?>(
+        initialValue = cachedInitial,
+        key1 = base64
+    ) {
+        if (base64.isNullOrBlank()) {
+            value = null
+        } else if (value == null) {
+            value = withContext(Dispatchers.Default) {
+                LoveCornerImageUtils.decodeBase64ToBitmapAsync(base64)?.asImageBitmap()
+            }
+        }
+    }
+    return decodedImage
+}
+
+@Composable
 private fun LoveCardWallItem(
     card: LoveCard,
     canDelete: Boolean,
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val drawingBitmap = remember(card.drawingBase64) {
-        LoveCornerImageUtils.decodeBase64ToBitmap(card.drawingBase64)
-    }
-    val photoBitmap = remember(card.photoBase64) {
-        LoveCornerImageUtils.decodeBase64ToBitmap(card.photoBase64)
-    }
+    val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
+    val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
     val dateLabel = remember(card.createdAt) {
         LoveCornerImageUtils.formatCardTimestamp(card.createdAt)
     }
@@ -1008,7 +1041,7 @@ private fun LoveCardWallItem(
 
             if (drawingBitmap != null) {
                 Image(
-                    bitmap = drawingBitmap.asImageBitmap(),
+                    bitmap = drawingBitmap,
                     contentDescription = "Dibujo de ${card.senderLabel}",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
@@ -1024,7 +1057,7 @@ private fun LoveCardWallItem(
 
             if (photoBitmap != null) {
                 Image(
-                    bitmap = photoBitmap.asImageBitmap(),
+                    bitmap = photoBitmap,
                     contentDescription = "Foto compartida por ${card.senderLabel}",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
@@ -1174,6 +1207,38 @@ private fun DrawingStudioContent(
                 }
 
                 // Touch Drawing Canvas
+                var canvasPixelSize by remember { mutableStateOf(IntSize.Zero) }
+                val committedPaths = remember(strokes.toList(), canvasPixelSize) {
+                    val w = canvasPixelSize.width.toFloat()
+                    val h = canvasPixelSize.height.toFloat()
+                    if (w <= 0f || h <= 0f) {
+                        emptyList()
+                    } else {
+                        strokes.mapNotNull { stroke ->
+                            if (stroke.points.isEmpty()) return@mapNotNull null
+                            val path = if (stroke.points.size > 1) {
+                                Path().apply {
+                                    val first = stroke.points.first()
+                                    moveTo(first.x * w, first.y * h)
+                                    for (i in 1 until stroke.points.size) {
+                                        val prev = stroke.points[i - 1]
+                                        val curr = stroke.points[i]
+                                        val midX = ((prev.x + curr.x) / 2f) * w
+                                        val midY = ((prev.y + curr.y) / 2f) * h
+                                        quadraticTo(prev.x * w, prev.y * h, midX, midY)
+                                    }
+                                    val last = stroke.points.last()
+                                    lineTo(last.x * w, last.y * h)
+                                }
+                            } else {
+                                null
+                            }
+                            Triple(stroke, path, (stroke.widthRatio * w).coerceAtLeast(3f))
+                        }
+                    }
+                }
+                val activePath = remember { Path() }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1185,6 +1250,7 @@ private fun DrawingStudioContent(
                             color = LavenderPrimary.copy(alpha = 0.5f),
                             shape = RoundedCornerShape(22.dp)
                         )
+                        .onSizeChanged { canvasPixelSize = it }
                         .testTag("love_drawing_canvas")
                         .pointerInput(Unit) {
                             awaitEachGesture {
@@ -1216,16 +1282,39 @@ private fun DrawingStudioContent(
                         }
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val allStrokes = if (activeStroke != null) strokes + activeStroke else strokes
-                        allStrokes.forEach { stroke ->
-                            if (stroke.points.isEmpty()) return@forEach
+                        committedPaths.forEach { (stroke, cachedPath, strokePx) ->
+                            val strokeColor = if (stroke.isEraser) {
+                                canvasTheme.color
+                            } else {
+                                Color(stroke.colorArgb)
+                            }
+                            if (cachedPath == null) {
+                                val p = stroke.points.first()
+                                drawCircle(
+                                    color = strokeColor,
+                                    radius = strokePx / 2f,
+                                    center = Offset(p.x * size.width, p.y * size.height)
+                                )
+                            } else {
+                                drawPath(
+                                    path = cachedPath,
+                                    color = strokeColor,
+                                    style = Stroke(
+                                        width = strokePx,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
+                        }
+
+                        activeStroke?.takeIf { it.points.isNotEmpty() }?.let { stroke ->
                             val strokeColor = if (stroke.isEraser) {
                                 canvasTheme.color
                             } else {
                                 Color(stroke.colorArgb)
                             }
                             val strokePx = (stroke.widthRatio * size.width).coerceAtLeast(3f)
-
                             if (stroke.points.size == 1) {
                                 val p = stroke.points.first()
                                 drawCircle(
@@ -1234,15 +1323,15 @@ private fun DrawingStudioContent(
                                     center = Offset(p.x * size.width, p.y * size.height)
                                 )
                             } else {
-                                val path = Path()
+                                activePath.reset()
                                 val first = stroke.points.first()
-                                path.moveTo(first.x * size.width, first.y * size.height)
+                                activePath.moveTo(first.x * size.width, first.y * size.height)
                                 for (i in 1 until stroke.points.size) {
                                     val prev = stroke.points[i - 1]
                                     val curr = stroke.points[i]
                                     val midX = ((prev.x + curr.x) / 2f) * size.width
                                     val midY = ((prev.y + curr.y) / 2f) * size.height
-                                    path.quadraticTo(
+                                    activePath.quadraticTo(
                                         prev.x * size.width,
                                         prev.y * size.height,
                                         midX,
@@ -1250,9 +1339,9 @@ private fun DrawingStudioContent(
                                     )
                                 }
                                 val last = stroke.points.last()
-                                path.lineTo(last.x * size.width, last.y * size.height)
+                                activePath.lineTo(last.x * size.width, last.y * size.height)
                                 drawPath(
-                                    path = path,
+                                    path = activePath,
                                     color = strokeColor,
                                     style = Stroke(
                                         width = strokePx,
@@ -1539,12 +1628,8 @@ fun NewLoveCardSurpriseDialog(
     val scope = rememberCoroutineScope()
     var savedImageFeedback by remember { mutableStateOf<String?>(null) }
 
-    val drawingBitmap = remember(card.drawingBase64) {
-        LoveCornerImageUtils.decodeBase64ToBitmap(card.drawingBase64)
-    }
-    val photoBitmap = remember(card.photoBase64) {
-        LoveCornerImageUtils.decodeBase64ToBitmap(card.photoBase64)
-    }
+    val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
+    val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
     val dateLabel = remember(card.createdAt) {
         LoveCornerImageUtils.formatCardTimestamp(card.createdAt)
     }
@@ -1660,7 +1745,7 @@ fun NewLoveCardSurpriseDialog(
 
                     if (drawingBitmap != null) {
                         Image(
-                            bitmap = drawingBitmap.asImageBitmap(),
+                            bitmap = drawingBitmap,
                             contentDescription = "Dibujo hecho a mano de ${card.senderLabel}",
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier
@@ -1676,7 +1761,7 @@ fun NewLoveCardSurpriseDialog(
 
                     if (photoBitmap != null) {
                         Image(
-                            bitmap = photoBitmap.asImageBitmap(),
+                            bitmap = photoBitmap,
                             contentDescription = "Foto especial de ${card.senderLabel}",
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier
@@ -1795,6 +1880,18 @@ fun NewLoveCardSurpriseDialog(
 
 @Composable
 private fun SurpriseFloatingHeartsOverlay(modifier: Modifier = Modifier) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val particles = remember {
         listOf(
             Triple(0.10f, 0.85f, true),
@@ -1805,18 +1902,25 @@ private fun SurpriseFloatingHeartsOverlay(modifier: Modifier = Modifier) {
             Triple(0.90f, 0.55f, false)
         )
     }
-    val transition = rememberInfiniteTransition(label = "surprise_hearts")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "surprise_hearts_progress"
-    )
+    val progress = if (isLifecycleStarted) {
+        val transition = rememberInfiniteTransition(label = "surprise_hearts")
+        val animProgress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "surprise_hearts_progress"
+        )
+        animProgress
+    } else {
+        0f
+    }
 
-    Canvas(modifier = modifier) {
+    val heartPath = remember { Path() }
+
+    Canvas(modifier = modifier.graphicsLayer { }) {
         particles.forEachIndexed { idx, (xFrac, startY, isLav) ->
             val speed = 0.85f + idx * 0.1f
             val rawY = (startY - progress * speed) % 1f
@@ -1828,21 +1932,20 @@ private fun SurpriseFloatingHeartsOverlay(modifier: Modifier = Modifier) {
             val half = heartSize / 2f
             val color = (if (isLav) LavenderPrimary else CoralSecondary).copy(alpha = 0.42f)
 
-            val path = Path().apply {
-                moveTo(cx, cy + half * 0.75f)
-                cubicTo(
-                    cx - heartSize * 0.65f, cy + half * 0.15f,
-                    cx - heartSize * 0.55f, cy - half * 0.65f,
-                    cx, cy - half * 0.2f
-                )
-                cubicTo(
-                    cx + heartSize * 0.55f, cy - half * 0.65f,
-                    cx + heartSize * 0.65f, cy + half * 0.15f,
-                    cx, cy + half * 0.75f
-                )
-                close()
-            }
-            drawPath(path = path, color = color)
+            heartPath.reset()
+            heartPath.moveTo(cx, cy + half * 0.75f)
+            heartPath.cubicTo(
+                cx - heartSize * 0.65f, cy + half * 0.15f,
+                cx - heartSize * 0.55f, cy - half * 0.65f,
+                cx, cy - half * 0.2f
+            )
+            heartPath.cubicTo(
+                cx + heartSize * 0.55f, cy - half * 0.65f,
+                cx + heartSize * 0.65f, cy + half * 0.15f,
+                cx, cy + half * 0.75f
+            )
+            heartPath.close()
+            drawPath(path = heartPath, color = color)
         }
     }
 }

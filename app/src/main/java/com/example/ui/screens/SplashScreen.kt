@@ -27,15 +27,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
@@ -90,35 +95,65 @@ fun EndoSplashScreen(
         }
     }
 
-    // Latido suave y brillo respiratorio continuo durante el splash
-    val pulseTransition = rememberInfiniteTransition(label = "splash_heartbeat")
-    val heartbeatScale by pulseTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 900
-                1.0f at 0
-                1.08f at 210
-                0.99f at 420
-                1.05f at 580
-                1.0f at 900
-            },
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "heartbeat_scale"
-    )
-    val glowAlpha by pulseTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.58f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_alpha"
-    )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Latido suave y brillo respiratorio continuo únicamente mientras la pantalla está visible
+    val heartbeatScale: Float
+    val glowAlpha: Float
+    if (isLifecycleStarted) {
+        val pulseTransition = rememberInfiniteTransition(label = "splash_heartbeat")
+        val animScale by pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = keyframes {
+                    durationMillis = 900
+                    1.0f at 0
+                    1.08f at 210
+                    0.99f at 420
+                    1.05f at 580
+                    1.0f at 900
+                },
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "heartbeat_scale"
+        )
+        val animGlow by pulseTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.58f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "glow_alpha"
+        )
+        heartbeatScale = animScale
+        glowAlpha = animGlow
+    } else {
+        heartbeatScale = 1.0f
+        glowAlpha = 0.35f
+    }
 
     val splashBackdrop = Color(0xFF16121E)
+    val staticGlowBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                LavenderPrimary,
+                CoralSecondary.copy(alpha = 0.65f),
+                Color.Transparent
+            )
+        )
+    }
 
     Surface(
         modifier = modifier
@@ -146,25 +181,24 @@ fun EndoSplashScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Emblema con halo luminoso lavanda/coral + escala + latido
+                // Emblema con halo luminoso lavanda/coral + escala + latido en graphicsLayer
                 Box(
                     modifier = Modifier
                         .size(192.dp)
-                        .scale(entranceScale.value * heartbeatScale)
-                        .alpha(entranceAlpha.value),
+                        .graphicsLayer {
+                            val combinedScale = entranceScale.value * heartbeatScale
+                            scaleX = combinedScale
+                            scaleY = combinedScale
+                            alpha = entranceAlpha.value
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(184.dp)
+                            .graphicsLayer { alpha = glowAlpha }
                             .background(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        LavenderPrimary.copy(alpha = glowAlpha),
-                                        CoralSecondary.copy(alpha = glowAlpha * 0.65f),
-                                        Color.Transparent
-                                    )
-                                ),
+                                brush = staticGlowBrush,
                                 shape = CircleShape
                             )
                     )
@@ -185,8 +219,10 @@ fun EndoSplashScreen(
                     ),
                     color = Color(0xFFF7F0FB),
                     modifier = Modifier
-                        .alpha(textAlpha.value)
-                        .padding(top = textOffsetY.value.coerceAtLeast(0f).dp)
+                        .graphicsLayer {
+                            alpha = textAlpha.value
+                            translationY = textOffsetY.value.dp.toPx()
+                        }
                         .testTag("splash_title")
                 )
 
@@ -203,7 +239,10 @@ fun EndoSplashScreen(
                     color = Color(0xFFE3D5FA),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .alpha(textAlpha.value)
+                        .graphicsLayer {
+                            alpha = textAlpha.value
+                            translationY = textOffsetY.value.dp.toPx()
+                        }
                         .testTag("splash_subtitle")
                 )
             }

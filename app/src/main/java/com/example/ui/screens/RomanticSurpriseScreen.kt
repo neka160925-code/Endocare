@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,13 +52,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +77,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
 import com.example.ui.theme.LetterCardBase
@@ -165,6 +175,25 @@ fun RomanticSurpriseScreen(
         )
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val listState = rememberLazyListState()
+    val isLetterCardVisible by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.any { it.key == "dedication_letter" }
+        }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -172,7 +201,10 @@ fun RomanticSurpriseScreen(
         color = MaterialTheme.colorScheme.background
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            FloatingHeartsBackground(modifier = Modifier.fillMaxSize())
+            FloatingHeartsBackground(
+                isAnimating = isLifecycleStarted,
+                modifier = Modifier.fillMaxSize()
+            )
 
             Box(
                 modifier = Modifier
@@ -181,6 +213,7 @@ fun RomanticSurpriseScreen(
                 contentAlignment = Alignment.TopCenter
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 640.dp),
@@ -232,8 +265,10 @@ fun RomanticSurpriseScreen(
                     }
 
                     // Carta Dedicatoria Personalizada
-                    item {
-                        DedicationLetterCard()
+                    item(key = "dedication_letter") {
+                        DedicationLetterCard(
+                            isAnimating = isLifecycleStarted && isLetterCardVisible
+                        )
                     }
 
                     // Acceso al Rincón N & K (Modo Lectura)
@@ -308,8 +343,7 @@ fun RomanticSurpriseScreen(
                         }
                     }
 
-                    items(coupons.size) { idx ->
-                        val coupon = coupons[idx]
+                    items(coupons, key = { it.id }) { coupon ->
                         CareCouponCard(
                             coupon = coupon,
                             onRedeem = {
@@ -357,32 +391,65 @@ fun RomanticSurpriseScreen(
 }
 
 @Composable
-private fun DedicationLetterCard() {
+private fun DedicationLetterCard(
+    isAnimating: Boolean
+) {
     val cardShape = RoundedCornerShape(24.dp)
-    val cardGradient = Brush.linearGradient(
-        colors = listOf(
-            LetterLavenderGlow,
-            LetterCardBase,
-            LetterRoseGlow
+    val cardGradient = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                LetterLavenderGlow,
+                LetterCardBase,
+                LetterRoseGlow
+            )
         )
-    )
-    val borderGradient = Brush.linearGradient(
-        colors = listOf(
-            LavenderPrimary,
-            CoralSecondary
+    }
+    val borderGradient = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                LavenderPrimary,
+                CoralSecondary
+            )
         )
-    )
+    }
+    val staticHeartGlowBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                CoralSecondary,
+                LavenderPrimary.copy(alpha = 0.45f),
+                Color.Transparent
+            )
+        )
+    }
 
-    val pulseTransition = rememberInfiniteTransition(label = "heart_glow")
-    val glowAlpha by pulseTransition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.56f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "heart_glow_alpha"
-    )
+    val glowAlpha: Float
+    val heartPulseScale: Float
+    if (isAnimating) {
+        val pulseTransition = rememberInfiniteTransition(label = "heart_glow")
+        val animGlow by pulseTransition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.58f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "heart_glow_alpha"
+        )
+        val animScale by pulseTransition.animateFloat(
+            initialValue = 0.98f,
+            targetValue = 1.07f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "heart_pulse_scale"
+        )
+        glowAlpha = animGlow
+        heartPulseScale = animScale
+    } else {
+        glowAlpha = 0.40f
+        heartPulseScale = 1.0f
+    }
 
     Box(
         modifier = Modifier
@@ -398,27 +465,30 @@ private fun DedicationLetterCard() {
                 .padding(horizontal = 26.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Ícono de corazón brillante arriba
+            // Ícono de corazón brillante arriba (animación ligera en GPU vía graphicsLayer)
             Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                CoralSecondary.copy(alpha = glowAlpha),
-                                LavenderPrimary.copy(alpha = glowAlpha * 0.45f),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = CircleShape
-                    ),
+                modifier = Modifier.size(64.dp),
                 contentAlignment = Alignment.Center
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = glowAlpha }
+                        .background(
+                            brush = staticHeartGlowBrush,
+                            shape = CircleShape
+                        )
+                )
                 Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = "Corazón brillante",
                     tint = CoralSecondary,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .graphicsLayer {
+                            scaleX = heartPulseScale
+                            scaleY = heartPulseScale
+                        }
                 )
             }
 
@@ -554,7 +624,10 @@ private fun CareCouponCard(
 }
 
 @Composable
-private fun FloatingHeartsBackground(modifier: Modifier = Modifier) {
+private fun FloatingHeartsBackground(
+    isAnimating: Boolean,
+    modifier: Modifier = Modifier
+) {
     val particles = remember {
         listOf(
             HeartParticle(0.12f, 0.92f, 1.0f, 18f, 14f, 0.0f, true, 0.32f),
@@ -568,18 +641,25 @@ private fun FloatingHeartsBackground(modifier: Modifier = Modifier) {
         )
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "hearts_transition")
-    val progress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hearts_progress"
-    )
+    val progress = if (isAnimating) {
+        val infiniteTransition = rememberInfiniteTransition(label = "hearts_transition")
+        val animProgress by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "hearts_progress"
+        )
+        animProgress
+    } else {
+        0f
+    }
 
-    Canvas(modifier = modifier) {
+    val heartPath = remember { Path() }
+
+    Canvas(modifier = modifier.graphicsLayer { }) {
         particles.forEach { p ->
             val rawY = (p.startYFraction - progress * p.speedFactor) % 1f
             val wrappedY = if (rawY < 0f) rawY + 1f else rawY
@@ -596,31 +676,36 @@ private fun FloatingHeartsBackground(modifier: Modifier = Modifier) {
             val color = (if (p.isLavender) LavenderPrimary else CoralSecondary)
                 .copy(alpha = p.alpha * edgeFade)
 
-            drawHeart(center = Offset(xPx, yPx), size = heartSize, color = color)
+            drawHeart(
+                path = heartPath,
+                center = Offset(xPx, yPx),
+                size = heartSize,
+                color = color
+            )
         }
     }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHeart(
+    path: Path,
     center: Offset,
     size: Float,
     color: Color
 ) {
     val half = size / 2f
-    val path = Path().apply {
-        moveTo(center.x, center.y + half * 0.75f)
-        cubicTo(
-            center.x - size * 0.65f, center.y + half * 0.15f,
-            center.x - size * 0.55f, center.y - half * 0.65f,
-            center.x, center.y - half * 0.2f
-        )
-        cubicTo(
-            center.x + size * 0.55f, center.y - half * 0.65f,
-            center.x + size * 0.65f, center.y + half * 0.15f,
-            center.x, center.y + half * 0.75f
-        )
-        close()
-    }
+    path.reset()
+    path.moveTo(center.x, center.y + half * 0.75f)
+    path.cubicTo(
+        center.x - size * 0.65f, center.y + half * 0.15f,
+        center.x - size * 0.55f, center.y - half * 0.65f,
+        center.x, center.y - half * 0.2f
+    )
+    path.cubicTo(
+        center.x + size * 0.55f, center.y - half * 0.65f,
+        center.x + size * 0.65f, center.y + half * 0.15f,
+        center.x, center.y + half * 0.75f
+    )
+    path.close()
     drawPath(path = path, color = color)
 }
 
