@@ -14,6 +14,8 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,6 +30,12 @@ import kotlinx.coroutines.withTimeout
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+data class LoveCornerWallSnapshot(
+    val cards: List<LoveCard>,
+    val isFromCache: Boolean,
+    val hasPendingWrites: Boolean
+)
 
 class LoveCornerRepository(
     private val db: FirebaseFirestore,
@@ -49,13 +57,13 @@ class LoveCornerRepository(
         emitAll(
             db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
-                .limit(1)
+                .limit(LOVE_CORNER_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
                         LoveCard::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).firstOrNull()
+                    ).maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -75,18 +83,23 @@ class LoveCornerRepository(
         )
     }
 
-    fun observeCards(): Flow<List<LoveCard>> = flow {
+    fun observeCards(): Flow<LoveCornerWallSnapshot> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
                 .limit(LOVE_CORNER_QUERY_LIMIT)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
+                    val cards = snapshot.toObjects(
                         LoveCard::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    LoveCornerWallSnapshot(
+                        cards = cards,
+                        isFromCache = snapshot.metadata.isFromCache,
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -104,6 +117,59 @@ class LoveCornerRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchCardsFromServer(forceReconnect: Boolean = false): Result<LoveCornerWallSnapshot> {
+        return try {
+            requireUserId()
+            if (forceReconnect) {
+                runCatching {
+                    withTimeout(4_000L) {
+                        db.disableNetwork().await()
+                        db.enableNetwork().await()
+                    }
+                }
+                runCatching {
+                    withTimeout(6_000L) {
+                        db.waitForPendingWrites().await()
+                    }
+                }
+            } else {
+                runCatching { db.enableNetwork() }
+            }
+
+            val snapshot = withTimeout(SERVER_FETCH_TIMEOUT_MS) {
+                db.collection(LOVE_CORNER_COLLECTION)
+                    .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
+                    .limit(LOVE_CORNER_QUERY_LIMIT)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            val cards = snapshot.toObjects(
+                LoveCard::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(
+                LoveCornerWallSnapshot(
+                    cards = cards,
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.LIST, LOVE_CORNER_COLLECTION)
+            Result.failure(
+                IllegalStateException(
+                    "No se pudo conectar con el servidor de Firestore. Verifica tu internet e intenta de nuevo.",
+                    e
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, LOVE_CORNER_COLLECTION)
+            Result.failure(e)
+        }
     }
 
     suspend fun sendLoveCard(
@@ -142,6 +208,12 @@ class LoveCornerRepository(
                 "La tarjeta completa supera los 300 KB permitidos."
             }
 
+            runCatching {
+                withTimeout(2_000L) {
+                    db.enableNetwork().await()
+                }
+            }
+
             val docRef = db.collection(LOVE_CORNER_COLLECTION)
                 .document(generateChronologicalDescDocId())
             docPath = docRef.path
@@ -170,7 +242,9 @@ class LoveCornerRepository(
                         }
                         .addOnCanceledListener {
                             if (continuation.isActive) {
-                                continuation.cancel()
+                                continuation.resumeWithException(
+                                    IllegalStateException("El envío al buzón se canceló. Intenta de nuevo.")
+                                )
                             }
                         }
                 }
@@ -180,7 +254,7 @@ class LoveCornerRepository(
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(
                 IllegalStateException(
-                    "La subida tardó más de 35 segundos. Verifica tu conexión a internet e intenta de nuevo.",
+                    "Se guardó en este dispositivo, pero tardó en sincronizar con la nube. Revisa tu conexión y toca 'Sincronizar ahora' en el muro.",
                     e
                 )
             )
@@ -209,7 +283,8 @@ class LoveCornerRepository(
 
     companion object {
         const val LOVE_CORNER_QUERY_LIMIT = 25L
-        const val UPLOAD_TIMEOUT_MS = 35_000L
+        const val UPLOAD_TIMEOUT_MS = 18_000L
+        const val SERVER_FETCH_TIMEOUT_MS = 12_000L
 
         fun generateChronologicalDescDocId(
             nowMillis: Long = System.currentTimeMillis()

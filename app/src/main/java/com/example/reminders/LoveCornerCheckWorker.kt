@@ -39,14 +39,14 @@ class LoveCornerCheckWorker(
             val db = FirebaseFirestore.getInstance(dbId)
             val snapshot = db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
-                .limit(1)
-                .get()
+                .limit(LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val latestCard = snapshot.toObjects(
                 LoveCard::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).firstOrNull()
+            ).maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
 
             val endoRepo = EndoCareRepository(applicationContext)
             val newestIncoming = endoRepo.findLatestUnseenCardByMessageId(latestCard)

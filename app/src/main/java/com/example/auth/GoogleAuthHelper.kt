@@ -39,6 +39,7 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object GoogleAuthHelper {
 
     private const val TAG = "GoogleAuthHelper"
+    private val autoSignInInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun isFirebaseReady(context: Context): Boolean {
         return runCatching {
@@ -73,13 +74,18 @@ object GoogleAuthHelper {
             onAuthSuccess()
             return
         }
+        if (!autoSignInInFlight.compareAndSet(false, true)) {
+            return
+        }
         val activity = context.findFragmentActivity()
         if (activity == null) {
+            autoSignInInFlight.set(false)
             onUnauthenticated()
             return
         }
         val clientId = resolveWebClientId(context)
         if (clientId == null) {
+            autoSignInInFlight.set(false)
             onUnauthenticated()
             return
         }
@@ -108,6 +114,8 @@ object GoogleAuthHelper {
                 }
             } catch (_: Exception) {
                 onUnauthenticated()
+            } finally {
+                autoSignInInFlight.set(false)
             }
         }
     }

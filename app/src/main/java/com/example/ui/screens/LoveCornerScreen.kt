@@ -212,6 +212,12 @@ fun LoveCornerScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            isPreparingUpload = false
+        }
+    }
+
     // Drawing studio states (only active in Sender Mode)
     var senderLabel by remember { mutableStateOf("N ❤️") }
     var noteText by remember { mutableStateOf("") }
@@ -721,21 +727,45 @@ private fun LoveWallContent(
             }
         } else {
             item {
+                val (statusLabel, statusColor) = when (wallState) {
+                    is LoveCornerWallUiState.Loading -> "Conectando con el buzón…" to LavenderPrimary
+                    is LoveCornerWallUiState.Error -> "Sin conexión con la nube" to CoralSecondary
+                    is LoveCornerWallUiState.Success -> when {
+                        wallState.hasPendingWrites -> "⏳ Subiendo cambios a la nube…" to CoralSecondary
+                        wallState.isFromCache -> "Mostrando copia local · Toca Sincronizar" to LavenderPrimary
+                        else -> "Buzón sincronizado · N & K" to SageTertiary
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Buzón sincronizado · N & K",
+                        text = statusLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = SageTertiary
+                        color = statusColor,
+                        modifier = Modifier.weight(1f)
                     )
-                    TextButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Cambiar cuenta")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onRetrySync,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("love_corner_sync_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Sincronizar buzón ahora",
+                                tint = LavenderPrimary
+                            )
+                        }
+                        TextButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cambiar cuenta")
+                        }
                     }
                 }
             }

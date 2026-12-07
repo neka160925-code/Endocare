@@ -853,8 +853,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love corner drawing compresses strictly as JPEG under 250KB and 720px max width with 35s timeout`() = runTest {
-        assertEquals(35_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+    fun `love corner drawing compresses strictly as JPEG under 250KB and 720px max width with 18s upload timeout`() = runTest {
+        assertEquals(18_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+        assertEquals(12_000L, com.example.data.LoveCornerRepository.SERVER_FETCH_TIMEOUT_MS)
         assertEquals(720, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_WIDTH_PX)
         assertEquals(65, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
         assertTrue(com.example.export.LoveCornerImageUtils.MAX_PHOTO_UPLOAD_BASE64_CHARS <= 120 * 1024)
