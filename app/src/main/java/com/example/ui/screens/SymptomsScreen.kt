@@ -667,12 +667,19 @@ private fun WellnessAiCompanionCard(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface
                 ) {
-                    Text(
-                        text = aiState.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(14.dp)
-                    )
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = aiState.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Aviso: Las funciones de IA requieren Firebase habilitado; actualmente se muestran respuestas de ejemplo.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(

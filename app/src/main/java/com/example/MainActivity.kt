@@ -197,6 +197,10 @@ private fun EndoCareAppRoot(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.ensureRootSurpriseObserverStarted()
+    }
+
     LaunchedEffect(canHandleShortcut) {
         if (canHandleShortcut && uiState.firebaseUserUid == null) {
             GoogleAuthHelper.attemptAutoSignIn(rootContext, rootScope)
@@ -483,7 +487,10 @@ private fun EndoCareAppRoot(
     if (surpriseCard != null && !uiState.showUpdateDialog) {
         NewLoveCardSurpriseDialog(
             card = surpriseCard,
-            onSaveToMemories = { viewModel.saveSurpriseCardToMemories(surpriseCard) },
+            onSaveToMemories = { feedback ->
+                viewModel.saveSurpriseCardToMemories(surpriseCard, feedback)
+            },
+            onDismiss = { viewModel.dismissSurpriseCard(surpriseCard) },
             onOpenFullWall = { viewModel.openLoveCornerFromSurprise(surpriseCard) }
         )
     }

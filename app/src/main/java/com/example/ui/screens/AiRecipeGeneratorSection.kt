@@ -212,6 +212,12 @@ fun AiRecipeGeneratorSection(
                             showForm = false
                         }
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Aviso: Las funciones de IA requieren Firebase habilitado; actualmente se muestran recetas de ejemplo.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

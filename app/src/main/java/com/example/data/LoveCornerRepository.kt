@@ -44,6 +44,37 @@ class LoveCornerRepository(
             ?: throw IllegalStateException("Inicia sesión con Google para sincronizar el Rincón N & K.")
     }
 
+    fun observeLatestCard(): Flow<LoveCard?> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection(LOVE_CORNER_COLLECTION)
+                .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
+                .limit(1)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        LoveCard::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).firstOrNull()
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(
+                            exceptionToLog,
+                            OperationType.LIST,
+                            LOVE_CORNER_COLLECTION
+                        )
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeCards(): Flow<List<LoveCard>> = flow {
         val uid = requireUserId()
         emitAll(

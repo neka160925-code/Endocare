@@ -1682,12 +1682,13 @@ private fun DrawingStudioContent(
 @Composable
 fun NewLoveCardSurpriseDialog(
     card: LoveCard,
-    onSaveToMemories: () -> Unit,
+    onSaveToMemories: (String?) -> Unit,
+    onDismiss: () -> Unit,
     onOpenFullWall: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var savedImageFeedback by remember { mutableStateOf<String?>(null) }
+    var isSavingToAlbum by remember { mutableStateOf(false) }
 
     val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
     val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
@@ -1711,7 +1712,7 @@ fun NewLoveCardSurpriseDialog(
     )
 
     Dialog(
-        onDismissRequest = onSaveToMemories,
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
@@ -1731,7 +1732,7 @@ fun NewLoveCardSurpriseDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .heightIn(max = 760.dp)
+                    .heightIn(max = 780.dp)
                     .clip(cardShape)
                     .background(brush = gradientBrush)
                     .border(width = 1.6.dp, brush = borderBrush, shape = cardShape)
@@ -1766,7 +1767,7 @@ fun NewLoveCardSurpriseDialog(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "Sorpresa del Rincón N & K 💌",
+                                    text = "Rincón N & K",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color(0xFFF7F0FB)
                                 )
@@ -1774,26 +1775,25 @@ fun NewLoveCardSurpriseDialog(
                         }
 
                         IconButton(
-                            onClick = onSaveToMemories,
+                            onClick = onDismiss,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("close_love_surprise_dialog_button")
+                                .testTag("close_love_surprise_top_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
-                                contentDescription = "Cerrar sorpresa",
+                                contentDescription = "Cerrar",
                                 tint = Color(0xFFF7F0FB)
                             )
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Para ti, Karen ✨",
+                            text = "💌 ¡Tienes una sorpresa nueva!",
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             ),
                             color = Color(0xFFF7F0FB)
                         )
@@ -1811,6 +1811,7 @@ fun NewLoveCardSurpriseDialog(
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 200.dp, max = 420.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .border(
                                     width = 1.5.dp,
@@ -1827,6 +1828,7 @@ fun NewLoveCardSurpriseDialog(
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 200.dp, max = 420.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .border(
                                     width = 1.2.dp,
@@ -1859,18 +1861,22 @@ fun NewLoveCardSurpriseDialog(
                         }
                     }
 
-                    if (!savedImageFeedback.isNullOrBlank()) {
-                        Text(
-                            text = savedImageFeedback!!,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SageTertiary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
                     Button(
-                        onClick = onSaveToMemories,
+                        onClick = {
+                            if (isSavingToAlbum) return@Button
+                            isSavingToAlbum = true
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    LoveCornerImageUtils.saveLoveCardAsImage(context, card)
+                                }
+                                isSavingToAlbum = false
+                                val feedback = res.getOrElse {
+                                    "❤️ Guardado en mi Álbum 💜"
+                                }
+                                onSaveToMemories(feedback)
+                            }
+                        },
+                        enabled = !isSavingToAlbum,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 54.dp)
@@ -1880,12 +1886,22 @@ fun NewLoveCardSurpriseDialog(
                             contentColor = Color(0xFF2B0B0B)
                         )
                     ) {
-                        Text(
-                            text = "❤️ Guardar en mis recuerdos",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold
+                        if (isSavingToAlbum) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF2B0B0B)
                             )
-                        )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Guardando…")
+                        } else {
+                            Text(
+                                text = "❤️ Guardar en mi Álbum",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                     }
 
                     Row(
@@ -1893,30 +1909,15 @@ fun NewLoveCardSurpriseDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    val res = withContext(Dispatchers.IO) {
-                                        LoveCornerImageUtils.saveLoveCardAsImage(context, card)
-                                    }
-                                    savedImageFeedback = res.getOrElse {
-                                        it.localizedMessage ?: "No se pudo guardar en galería."
-                                    }
-                                }
-                            },
+                            onClick = onDismiss,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 48.dp)
+                                .testTag("close_love_surprise_dialog_button"),
                             border = BorderStroke(1.dp, LavenderPrimary.copy(alpha = 0.65f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = null,
-                                tint = Color(0xFFF7F0FB),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Descargar",
+                                text = "Cerrar",
                                 color = Color(0xFFF7F0FB)
                             )
                         }

@@ -8,13 +8,13 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.example.ui.screens.findFragmentActivity
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -40,12 +40,35 @@ object GoogleAuthHelper {
 
     private const val TAG = "GoogleAuthHelper"
 
+    private fun isFirebaseReady(context: Context): Boolean {
+        return runCatching {
+            if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                FirebaseApp.initializeApp(context.applicationContext)
+            }
+            FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+        }.getOrDefault(false)
+    }
+
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     fun attemptAutoSignIn(
         context: Context,
         scope: CoroutineScope,
         onAuthSuccess: () -> Unit = {},
         onUnauthenticated: () -> Unit = {}
     ) {
+        if (!isFirebaseReady(context)) {
+            onUnauthenticated()
+            return
+        }
         if (Firebase.auth.currentUser != null) {
             onAuthSuccess()
             return
@@ -55,9 +78,8 @@ object GoogleAuthHelper {
             onUnauthenticated()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context)
+        if (clientId == null) {
             onUnauthenticated()
             return
         }
@@ -97,14 +119,16 @@ object GoogleAuthHelper {
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit
     ) {
+        if (!isFirebaseReady(context)) {
+            onAuthError("Firebase no está habilitado en este proyecto.")
+            return
+        }
         val activity: Activity = context.findFragmentActivity() ?: run {
             onAuthError("No se pudo iniciar Google Sign-In desde este contexto.")
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onAuthError("Falta configuración de Google Sign-In (default_web_client_id).")
+        val clientId = resolveWebClientId(context) ?: run {
+            onAuthError("Falta configuración de Google Sign-In (google-services.json / default_web_client_id).")
             return
         }
 
@@ -149,7 +173,9 @@ object GoogleAuthHelper {
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    Firebase.auth.signOut()
+                    if (isFirebaseReady(context)) {
+                        Firebase.auth.signOut()
+                    }
                     onComplete()
                 }
             }

@@ -894,4 +894,43 @@ class ExampleRobolectricTest {
         val totalLen = (finalDrawing?.length ?: 0) + (finalPhoto?.length ?: 0)
         assertTrue(totalLen <= com.example.export.LoveCornerImageUtils.MAX_TOTAL_DOCUMENT_BYTES)
     }
+
+    @Test
+    fun `lastSeenMessageId governs root surprise popup and worker creates IMPORTANCE_HIGH channel`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        val partnerCard = com.example.model.LoveCard(
+            id = "msg_partner_001",
+            senderLabel = "N ❤️",
+            noteText = "Te quiero mucho"
+        )
+        assertEquals(
+            "msg_partner_001",
+            repo.findLatestUnseenCardByMessageId(partnerCard)?.id
+        )
+
+        repo.markLoveCardMessageSeen("msg_partner_001", 5_000L)
+        assertEquals("msg_partner_001", repo.lastSeenMessageIdFlow.first())
+        assertEquals(null, repo.findLatestUnseenCardByMessageId(partnerCard))
+
+        // Self-sent card must never trigger popup
+        repo.recordSentLoveCardId("msg_self_002", 6_000L)
+        val selfCard = com.example.model.LoveCard(id = "msg_self_002", senderLabel = "N ❤️", noteText = "Mío")
+        assertEquals(null, repo.findLatestUnseenCardByMessageId(selfCard))
+
+        // New partner message triggers popup again
+        val partnerCard2 = com.example.model.LoveCard(id = "msg_partner_003", senderLabel = "N ❤️", noteText = "Nuevo")
+        assertEquals("msg_partner_003", repo.findLatestUnseenCardByMessageId(partnerCard2)?.id)
+
+        // Worker notification channel uses IMPORTANCE_HIGH
+        com.example.reminders.LoveCornerNotificationHelper.ensureNotificationChannel(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val channel = nm.getNotificationChannel(com.example.reminders.LoveCornerNotificationHelper.CHANNEL_ID)
+            assertNotNull(channel)
+            assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        }
+    }
 }

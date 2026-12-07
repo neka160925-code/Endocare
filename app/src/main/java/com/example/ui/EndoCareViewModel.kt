@@ -165,6 +165,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     private var updateCheckJob: Job? = null
     private var apkDownloadJob: Job? = null
     private var checkedOnLaunch = false
+    private var rootSurpriseObserverStarted = false
 
     private data class UpdateUiState(
         val availableUpdate: GitHubReleaseInfo? = null,
@@ -332,6 +333,61 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun ensureRootSurpriseObserverStarted() {
+        if (rootSurpriseObserverStarted) return
+        rootSurpriseObserverStarted = true
+        viewModelScope.launch {
+            val firebaseReady = runCatching {
+                val appContext = getApplication<Application>().applicationContext
+                if (FirebaseApp.getApps(appContext).isEmpty()) {
+                    FirebaseApp.initializeApp(appContext)
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!firebaseReady) return@launch
+
+            runCatching {
+                combine(
+                    Firebase.auth.authStateFlow(),
+                    loveCornerRetryTriggerFlow
+                ) { user, _ -> user }.collectLatest { user ->
+                    firebaseUserUidFlow.value = user?.uid
+                    if (user == null) {
+                        pendingSurpriseCardFlow.value = null
+                        return@collectLatest
+                    }
+
+                    try {
+                        loveCornerRepository.observeLatestCard().collect { latestCard ->
+                            if (latestCard == null || latestCard.id.isBlank()) {
+                                pendingSurpriseCardFlow.value = null
+                                return@collect
+                            }
+                            val cardMillis = latestCard.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                            if (showLoveCornerFlow.value) {
+                                pendingSurpriseCardFlow.value = null
+                                repository.markLoveCardMessageSeen(latestCard.id, cardMillis)
+                            } else {
+                                val unseen = repository.findLatestUnseenCardByMessageId(latestCard)
+                                pendingSurpriseCardFlow.value = unseen
+                                if (unseen != null &&
+                                    repository.shouldNotifyForLoveCard(unseen.id, cardMillis)
+                                ) {
+                                    LoveCornerNotificationHelper.showNewLoveCardNotification(getApplication())
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Wall observer surfaces sync errors cleanly when Love Corner is opened.
+                    }
+                }
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun startLoveCornerSyncObserver() {
         viewModelScope.launch {
@@ -360,23 +416,11 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     try {
                         loveCornerRepository.observeCards().collect { cards ->
                             loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(cards)
-                            val newestUnseen = repository.findNewestUnseenLoveCard(cards)
+                            val latestCard = cards.firstOrNull()
                             val latestMillis = cards.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L
-                            if (showLoveCornerFlow.value) {
+                            if (showLoveCornerFlow.value && (latestMillis > 0L || latestCard != null)) {
                                 pendingSurpriseCardFlow.value = null
-                                if (latestMillis > 0L) {
-                                    repository.markLoveCardsSeen(latestMillis)
-                                }
-                            } else {
-                                pendingSurpriseCardFlow.value = newestUnseen
-                                if (newestUnseen != null) {
-                                    val unseenMillis = newestUnseen.createdAt?.toDate()?.time ?: 0L
-                                    if (unseenMillis > 0L &&
-                                        repository.shouldNotifyForLoveCard(newestUnseen.id, unseenMillis)
-                                    ) {
-                                        LoveCornerNotificationHelper.showNewLoveCardNotification(getApplication())
-                                    }
-                                }
+                                repository.markLoveCardsSeen(latestMillis, latestCard?.id)
                             }
                         }
                     } catch (e: CancellationException) {
@@ -858,20 +902,29 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         showLoveCornerFlow.value = true
         pendingSurpriseCardFlow.value = null
         val currentCards = (loveCornerWallStateFlow.value as? LoveCornerWallUiState.Success)?.cards.orEmpty()
+        val latestCard = currentCards.firstOrNull()
         val latestMillis = currentCards.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L
-        if (latestMillis > 0L) {
+        if (latestMillis > 0L || latestCard != null) {
             viewModelScope.launch {
-                repository.markLoveCardsSeen(latestMillis)
+                repository.markLoveCardsSeen(latestMillis, latestCard?.id)
             }
         }
     }
 
-    fun saveSurpriseCardToMemories(card: LoveCard) {
+    fun saveSurpriseCardToMemories(card: LoveCard, albumFeedback: String? = null) {
         pendingSurpriseCardFlow.value = null
         val cardMillis = (card.createdAt?.toDate()?.time ?: 0L).coerceAtLeast(System.currentTimeMillis())
         viewModelScope.launch {
-            repository.markLoveCardsSeen(cardMillis)
-            statusMessageFlow.value = "Guardado en tus recuerdos 💜"
+            repository.markLoveCardMessageSeen(card.id, cardMillis)
+            statusMessageFlow.value = albumFeedback ?: "❤️ Guardado en mi Álbum 💜"
+        }
+    }
+
+    fun dismissSurpriseCard(card: LoveCard) {
+        pendingSurpriseCardFlow.value = null
+        val cardMillis = (card.createdAt?.toDate()?.time ?: 0L).coerceAtLeast(System.currentTimeMillis())
+        viewModelScope.launch {
+            repository.markLoveCardMessageSeen(card.id, cardMillis)
         }
     }
 
@@ -879,7 +932,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         val cardMillis = (card.createdAt?.toDate()?.time ?: 0L).coerceAtLeast(System.currentTimeMillis())
         pendingSurpriseCardFlow.value = null
         viewModelScope.launch {
-            repository.markLoveCardsSeen(cardMillis)
+            repository.markLoveCardMessageSeen(card.id, cardMillis)
         }
         openLoveCorner(senderMode = false)
     }
@@ -928,6 +981,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                 isSendingLoveCardFlow.value = false
                 result.onSuccess { cardId ->
                     repository.recordSentLoveCardId(cardId)
+                    statusMessageFlow.value = "💌 ¡Enviado con éxito a Karen!"
                     onSuccess()
                 }.onFailure { err ->
                     val message = err.localizedMessage?.takeIf { it.isNotBlank() }
@@ -939,6 +993,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                isSendingLoveCardFlow.value = false
                 val message = e.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Ocurrió un error al enviar la tarjeta."
                 statusMessageFlow.value = message

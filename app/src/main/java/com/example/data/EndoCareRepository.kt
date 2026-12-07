@@ -36,6 +36,7 @@ class EndoCareRepository(private val context: Context) {
         val SETTINGS = stringPreferencesKey("app_settings_json")
         val LAST_SEEN_LOVE_CARD_MILLIS = longPreferencesKey("last_seen_love_card_millis")
         val LAST_SEEN_BUZON_TIMESTAMP = longPreferencesKey("lastSeenBuzonTimestamp")
+        val LAST_SEEN_MESSAGE_ID = stringPreferencesKey("lastSeenMessageId")
         val LAST_NOTIFIED_LOVE_CARD_ID = stringPreferencesKey("last_notified_love_card_id")
         val LOCAL_SENT_LOVE_CARD_IDS = stringSetPreferencesKey("local_sent_love_card_ids")
     }
@@ -68,6 +69,10 @@ class EndoCareRepository(private val context: Context) {
     }
 
     val lastSeenBuzonTimestampFlow: Flow<Long> = lastSeenLoveCardMillisFlow
+
+    val lastSeenMessageIdFlow: Flow<String?> = context.endoCareDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SEEN_MESSAGE_ID]
+    }
 
     suspend fun saveDailyLog(log: DailyLog) {
         context.endoCareDataStore.edit { prefs ->
@@ -211,6 +216,16 @@ class EndoCareRepository(private val context: Context) {
         }
     }
 
+    suspend fun findLatestUnseenCardByMessageId(latestCard: LoveCard?): LoveCard? {
+        if (latestCard == null || latestCard.id.isBlank()) return null
+        val prefs = context.endoCareDataStore.data.first()
+        val lastSeenMessageId = prefs[Keys.LAST_SEEN_MESSAGE_ID]
+        val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
+        if (latestCard.id in sentBySelf) return null
+        if (!lastSeenMessageId.isNullOrBlank() && latestCard.id == lastSeenMessageId) return null
+        return latestCard
+    }
+
     suspend fun findNewestUnseenLoveCard(cards: List<LoveCard>): LoveCard? {
         if (cards.isEmpty()) return null
         val prefs = context.endoCareDataStore.data.first()
@@ -218,25 +233,52 @@ class EndoCareRepository(private val context: Context) {
             prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
             prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
         )
+        val lastSeenMessageId = prefs[Keys.LAST_SEEN_MESSAGE_ID]
         val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
         return cards
             .filter { card ->
                 val ts = card.createdAt?.toDate()?.time ?: 0L
-                card.id.isNotBlank() && card.id !in sentBySelf && ts > lastSeen
+                card.id.isNotBlank() &&
+                    card.id !in sentBySelf &&
+                    card.id != lastSeenMessageId &&
+                    ts > lastSeen
             }
             .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
     }
 
-    suspend fun markLoveCardsSeen(latestCardMillis: Long) {
-        if (latestCardMillis <= 0L) return
+    suspend fun markLoveCardMessageSeen(cardId: String, timestampMillis: Long = 0L) {
         context.endoCareDataStore.edit { prefs ->
-            val current = maxOf(
-                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
-                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
-            )
-            if (latestCardMillis > current) {
-                prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] = latestCardMillis
-                prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] = latestCardMillis
+            if (cardId.isNotBlank()) {
+                prefs[Keys.LAST_SEEN_MESSAGE_ID] = cardId
+            }
+            if (timestampMillis > 0L) {
+                val current = maxOf(
+                    prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+                    prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+                )
+                if (timestampMillis > current) {
+                    prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] = timestampMillis
+                    prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] = timestampMillis
+                }
+            }
+        }
+    }
+
+    suspend fun markLoveCardsSeen(latestCardMillis: Long, latestCardId: String? = null) {
+        if (latestCardMillis <= 0L && latestCardId.isNullOrBlank()) return
+        context.endoCareDataStore.edit { prefs ->
+            if (!latestCardId.isNullOrBlank()) {
+                prefs[Keys.LAST_SEEN_MESSAGE_ID] = latestCardId
+            }
+            if (latestCardMillis > 0L) {
+                val current = maxOf(
+                    prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
+                    prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
+                )
+                if (latestCardMillis > current) {
+                    prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] = latestCardMillis
+                    prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] = latestCardMillis
+                }
             }
         }
     }
@@ -250,6 +292,9 @@ class EndoCareRepository(private val context: Context) {
                     existing.removeAt(0)
                 }
                 prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS] = existing.toSet()
+            }
+            if (cardId.isNotBlank()) {
+                prefs[Keys.LAST_SEEN_MESSAGE_ID] = cardId
             }
             val currentSeen = maxOf(
                 prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
@@ -267,12 +312,17 @@ class EndoCareRepository(private val context: Context) {
         var shouldNotify = false
         context.endoCareDataStore.edit { prefs ->
             val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
+            val lastSeenMessageId = prefs[Keys.LAST_SEEN_MESSAGE_ID]
             val lastSeen = maxOf(
                 prefs[Keys.LAST_SEEN_BUZON_TIMESTAMP] ?: 0L,
                 prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
             )
             val lastNotifiedId = prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID]
-            if (cardId !in sentBySelf && cardId != lastNotifiedId && createdAtMillis > lastSeen) {
+            if (cardId !in sentBySelf &&
+                cardId != lastSeenMessageId &&
+                cardId != lastNotifiedId &&
+                createdAtMillis > lastSeen
+            ) {
                 prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID] = cardId
                 shouldNotify = true
             }

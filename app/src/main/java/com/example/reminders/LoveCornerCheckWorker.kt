@@ -26,6 +26,8 @@ class LoveCornerCheckWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        LoveCornerNotificationHelper.ensureNotificationChannel(applicationContext)
+
         val currentUser = Firebase.auth.currentUser
         if (currentUser == null || currentUser.uid.isBlank()) {
             LoveCornerNotificationHelper.scheduleOneMinuteCheck(applicationContext, immediate = false)
@@ -37,19 +39,19 @@ class LoveCornerCheckWorker(
             val db = FirebaseFirestore.getInstance(dbId)
             val snapshot = db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
-                .limit(LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
+                .limit(1)
                 .get()
                 .await()
 
-            val cards = snapshot.toObjects(
+            val latestCard = snapshot.toObjects(
                 LoveCard::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            ).firstOrNull()
 
             val endoRepo = EndoCareRepository(applicationContext)
-            val newestIncoming = endoRepo.findNewestUnseenLoveCard(cards)
+            val newestIncoming = endoRepo.findLatestUnseenCardByMessageId(latestCard)
             if (newestIncoming != null && newestIncoming.id.isNotBlank()) {
-                val createdAtMillis = newestIncoming.createdAt?.toDate()?.time ?: 0L
+                val createdAtMillis = newestIncoming.createdAt?.toDate()?.time ?: System.currentTimeMillis()
                 if (endoRepo.shouldNotifyForLoveCard(newestIncoming.id, createdAtMillis)) {
                     LoveCornerNotificationHelper.showNewLoveCardNotification(applicationContext)
                 }
