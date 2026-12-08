@@ -1052,25 +1052,23 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     drawingBase64 = drawingBase64,
                     photoBase64 = photoBase64
                 )
-                isSendingLoveCardFlow.value = false
                 result.onSuccess { cardId ->
                     repository.recordSentLoveCardId(cardId)
                     statusMessageFlow.value = "💌 ¡Enviado con éxito a Karen!"
                     refreshLoveCornerFromServer(forceReconnect = false)
                     onSuccess()
                 }.onFailure { err ->
-                    val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    val rawMsg = err.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: err.message?.takeIf { it.isNotBlank() }
                         ?: "No se pudo enviar la tarjeta. Revisa tu conexión."
+                    val message = if (rawMsg.startsWith("Fallo al guardar:")) rawMsg else "Fallo al guardar: $rawMsg"
                     statusMessageFlow.value = message
                     onError(message)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                isSendingLoveCardFlow.value = false
-                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Ocurrió un error al enviar la tarjeta."
+                val message = "Fallo al guardar: ${e.message ?: "Error inesperado al guardar."}"
                 statusMessageFlow.value = message
                 onError(message)
             } finally {

@@ -468,6 +468,11 @@ fun LoveCornerScreen(
                                                 photoBase64 = compressedPhoto?.base64,
                                                 noteText = noteText
                                             )
+                                        if ((finalDrawing?.length ?: 0) >= 250_000 ||
+                                            (finalPhoto?.length ?: 0) >= 250_000
+                                        ) {
+                                            error("La imagen comprimida supera los 250,000 caracteres permitidos.")
+                                        }
                                         isPreparingUpload = false
                                         onSendLoveCard(
                                             senderLabel,
@@ -498,8 +503,7 @@ fun LoveCornerScreen(
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        val errMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
-                                            ?: "No se pudo preparar la tarjeta para enviar."
+                                        val errMsg = "Fallo al guardar: ${e.message ?: "No se pudo preparar la tarjeta."}"
                                         sendErrorText = errMsg
                                         snackbarHostState.showSnackbar(errMsg)
                                     } finally {
@@ -1614,7 +1618,7 @@ private fun DrawingStudioContent(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (isCompressingPhoto) "Comprimiendo foto…"
-                            else if (compressedPhoto == null) "Adjuntar foto (<250 KB)"
+                            else if (compressedPhoto == null) "Adjuntar foto (<150 KB)"
                             else "Cambiar foto (${compressedPhoto.byteCount / 1024} KB)"
                         )
                     }

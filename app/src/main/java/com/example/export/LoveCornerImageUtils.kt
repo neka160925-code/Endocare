@@ -40,13 +40,15 @@ data class CompressedPhotoResult(
 
 object LoveCornerImageUtils {
 
-    const val MAX_UPLOAD_WIDTH_PX = 720
-    const val JPEG_UPLOAD_QUALITY = 65
-    const val MAX_SINGLE_MEDIA_BASE64_CHARS = 245 * 1024 // < 250 KB
-    const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 115 * 1024 // ~85 KB JPEG para subida rápida
-    const val MAX_TOTAL_DOCUMENT_BYTES = 295 * 1024 // < 300 KB total doc budget
-    const val MAX_PHOTO_BYTES = 180 * 1024 // ~240 KB Base64 (< 250 KB)
-    const val MAX_DRAWING_BASE64_CHARS = MAX_SINGLE_MEDIA_BASE64_CHARS
+    const val MAX_UPLOAD_EDGE_PX = 480
+    const val MAX_UPLOAD_WIDTH_PX = MAX_UPLOAD_EDGE_PX
+    const val JPEG_UPLOAD_QUALITY = 50
+    const val MAX_SINGLE_MEDIA_BYTES = 148 * 1024 // < 150 KB binario
+    const val MAX_SINGLE_MEDIA_BASE64_CHARS = 249_999 // < 250,000 caracteres
+    const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 198_000 // <= ~148 KB JPEG en Base64
+    const val MAX_TOTAL_DOCUMENT_BYTES = 249_999 // < 250,000 caracteres combinados
+    const val MAX_PHOTO_BYTES = MAX_SINGLE_MEDIA_BYTES
+    const val MAX_DRAWING_BASE64_CHARS = MAX_PHOTO_UPLOAD_BASE64_CHARS
 
     private val cacheSizeKb: Int =
         (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceIn(4096, 20480)
@@ -71,16 +73,20 @@ object LoveCornerImageUtils {
     fun renderStrokesToBase64(
         strokes: List<NormalizedStroke>,
         theme: CanvasBackgroundTheme,
-        width: Int = MAX_UPLOAD_WIDTH_PX,
-        height: Int = 514
+        width: Int = MAX_UPLOAD_EDGE_PX,
+        height: Int = 343
     ): String? {
         if (strokes.isEmpty()) return null
-        val clampedW = width.coerceIn(1, MAX_UPLOAD_WIDTH_PX)
-        val clampedH = if (width > MAX_UPLOAD_WIDTH_PX) {
-            (height * (MAX_UPLOAD_WIDTH_PX.toFloat() / width.toFloat())).toInt().coerceAtLeast(1)
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val maxEdge = maxOf(safeW, safeH)
+        val scale = if (maxEdge > MAX_UPLOAD_EDGE_PX) {
+            MAX_UPLOAD_EDGE_PX.toFloat() / maxEdge.toFloat()
         } else {
-            height.coerceAtLeast(1)
+            1f
         }
+        val clampedW = (safeW * scale).toInt().coerceIn(1, MAX_UPLOAD_EDGE_PX)
+        val clampedH = (safeH * scale).toInt().coerceIn(1, MAX_UPLOAD_EDGE_PX)
 
         val bitmap = Bitmap.createBitmap(clampedW, clampedH, Bitmap.Config.ARGB_8888)
         return try {
@@ -122,7 +128,7 @@ object LoveCornerImageUtils {
 
             compressBitmapToJpegBase64(
                 source = bitmap,
-                maxWidthPx = MAX_UPLOAD_WIDTH_PX,
+                maxEdgePx = MAX_UPLOAD_EDGE_PX,
                 initialQuality = JPEG_UPLOAD_QUALITY,
                 maxBase64Chars = MAX_DRAWING_BASE64_CHARS
             ).first
@@ -138,7 +144,7 @@ object LoveCornerImageUtils {
         uri: Uri
     ): Result<CompressedPhotoResult> {
         val rawBitmap = withContext(Dispatchers.IO) {
-            decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_WIDTH_PX)
+            decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_EDGE_PX)
         } ?: return Result.failure(IllegalStateException("No se pudo leer la foto seleccionada."))
 
         return withContext(Dispatchers.Default) {
@@ -150,7 +156,7 @@ object LoveCornerImageUtils {
         context: Context,
         uri: Uri
     ): Result<CompressedPhotoResult> = runCatching {
-        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_WIDTH_PX)
+        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_EDGE_PX)
             ?: error("No se pudo leer la foto seleccionada.")
         compressBitmapToPhotoResult(rawBitmap).getOrThrow()
     }
@@ -160,12 +166,15 @@ object LoveCornerImageUtils {
         try {
             val (base64, bytes) = compressBitmapToJpegBytesAndBase64(
                 source = rawBitmap,
-                maxWidthPx = MAX_UPLOAD_WIDTH_PX,
+                maxEdgePx = MAX_UPLOAD_EDGE_PX,
                 initialQuality = JPEG_UPLOAD_QUALITY,
                 maxBase64Chars = MAX_PHOTO_UPLOAD_BASE64_CHARS
             )
             if (bytes.isEmpty() || base64.isBlank()) {
                 error("No se pudo comprimir la imagen.")
+            }
+            if (bytes.size >= 150 * 1024 || base64.length >= 250_000) {
+                error("La foto comprimida supera el límite permitido (< 150 KB / 250,000 caracteres).")
             }
             preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: rawBitmap
             CompressedPhotoResult(
@@ -189,7 +198,10 @@ object LoveCornerImageUtils {
         val overheadBytes = 1024 + noteBytes
         val allowedMediaChars = (MAX_TOTAL_DOCUMENT_BYTES - overheadBytes).coerceAtLeast(80 * 1024)
         val currentTotal = (drawingBase64?.length ?: 0) + (photoBase64?.length ?: 0)
-        if (currentTotal <= allowedMediaChars) {
+        if (currentTotal <= allowedMediaChars &&
+            (drawingBase64?.length ?: 0) < 250_000 &&
+            (photoBase64?.length ?: 0) < 250_000
+        ) {
             return@withContext drawingBase64 to photoBase64
         }
 
@@ -197,27 +209,27 @@ object LoveCornerImageUtils {
         val eachBudget = if (hasBoth) (allowedMediaChars / 2) else allowedMediaChars
 
         val shrunkDrawing = drawingBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
-            if (b64.length <= eachBudget) b64
-            else recompressBase64Jpeg(b64, maxWidthPx = 600, maxBase64Chars = eachBudget)
+            if (b64.length <= eachBudget && b64.length < 250_000) b64
+            else recompressBase64Jpeg(b64, maxEdgePx = 420, maxBase64Chars = eachBudget)
         }
         val shrunkPhoto = photoBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
-            if (b64.length <= eachBudget) b64
-            else recompressBase64Jpeg(b64, maxWidthPx = 600, maxBase64Chars = eachBudget)
+            if (b64.length <= eachBudget && b64.length < 250_000) b64
+            else recompressBase64Jpeg(b64, maxEdgePx = 420, maxBase64Chars = eachBudget)
         }
         shrunkDrawing to shrunkPhoto
     }
 
     private fun recompressBase64Jpeg(
         base64: String,
-        maxWidthPx: Int,
+        maxEdgePx: Int,
         maxBase64Chars: Int
     ): String {
         val decoded = decodeBase64ToBitmap(base64) ?: return base64
         return try {
             compressBitmapToJpegBase64(
                 source = decoded,
-                maxWidthPx = maxWidthPx,
-                initialQuality = 55,
+                maxEdgePx = maxEdgePx,
+                initialQuality = 45,
                 maxBase64Chars = maxBase64Chars
             ).first.ifBlank { base64 }
         } finally {
@@ -229,13 +241,13 @@ object LoveCornerImageUtils {
 
     private fun compressBitmapToJpegBase64(
         source: Bitmap,
-        maxWidthPx: Int,
+        maxEdgePx: Int,
         initialQuality: Int,
         maxBase64Chars: Int
     ): Pair<String, Int> {
         val (base64, bytes) = compressBitmapToJpegBytesAndBase64(
             source = source,
-            maxWidthPx = maxWidthPx,
+            maxEdgePx = maxEdgePx,
             initialQuality = initialQuality,
             maxBase64Chars = maxBase64Chars
         )
@@ -244,15 +256,15 @@ object LoveCornerImageUtils {
 
     private fun compressBitmapToJpegBytesAndBase64(
         source: Bitmap,
-        maxWidthPx: Int,
+        maxEdgePx: Int,
         initialQuality: Int,
         maxBase64Chars: Int
     ): Pair<String, ByteArray> {
-        var workingBitmap = resizeToMaxWidth(source, maxWidthPx)
+        var workingBitmap = resizeToMaxEdge(source, maxEdgePx)
         var finalBytes = ByteArray(0)
         var finalBase64 = ""
 
-        val qualitySteps = listOf(initialQuality.coerceIn(30, 65), 55, 45, 35)
+        val qualitySteps = listOf(initialQuality.coerceIn(25, JPEG_UPLOAD_QUALITY), 40, 32, 25)
         for (scaleAttempt in 0 until 4) {
             for (q in qualitySteps) {
                 val candidate = ByteArrayOutputStream().use { out ->
@@ -262,14 +274,22 @@ object LoveCornerImageUtils {
                 val candidateBase64 = Base64.encodeToString(candidate, Base64.NO_WRAP)
                 finalBytes = candidate
                 finalBase64 = candidateBase64
-                if (candidateBase64.length <= maxBase64Chars) {
+                if (candidate.size <= MAX_SINGLE_MEDIA_BYTES &&
+                    candidateBase64.length <= maxBase64Chars &&
+                    candidateBase64.length < 250_000
+                ) {
                     break
                 }
             }
-            if (finalBase64.length <= maxBase64Chars) break
+            if (finalBytes.size <= MAX_SINGLE_MEDIA_BYTES &&
+                finalBase64.length <= maxBase64Chars &&
+                finalBase64.length < 250_000
+            ) {
+                break
+            }
 
-            val nextW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(280)
-            val nextH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(200)
+            val nextW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(180)
+            val nextH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(180)
             val scaled = Bitmap.createScaledBitmap(workingBitmap, nextW, nextH, true)
             if (workingBitmap !== source && !workingBitmap.isRecycled) {
                 workingBitmap.recycle()
@@ -283,11 +303,13 @@ object LoveCornerImageUtils {
         return finalBase64 to finalBytes
     }
 
-    private fun resizeToMaxWidth(source: Bitmap, maxWidthPx: Int): Bitmap {
-        if (source.width <= maxWidthPx || source.width <= 0) return source
-        val ratio = maxWidthPx.toFloat() / source.width.toFloat()
+    private fun resizeToMaxEdge(source: Bitmap, maxEdgePx: Int): Bitmap {
+        val longest = maxOf(source.width, source.height)
+        if (longest <= maxEdgePx || source.width <= 0 || source.height <= 0) return source
+        val ratio = maxEdgePx.toFloat() / longest.toFloat()
+        val targetW = (source.width * ratio).toInt().coerceAtLeast(1)
         val targetH = (source.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, maxWidthPx, targetH, true)
+        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
     }
 
     private fun decodeScaledBitmapFromUri(

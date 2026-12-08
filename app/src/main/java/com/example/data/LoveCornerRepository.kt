@@ -24,12 +24,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 data class LoveCornerWallSnapshot(
     val cards: List<LoveCard>,
@@ -179,7 +176,7 @@ class LoveCornerRepository(
         drawingBase64: String?,
         photoBase64: String?
     ): Result<String> {
-        var docPath = LOVE_CORNER_COLLECTION
+        val docPath = LOVE_CORNER_COLLECTION
         return try {
             val uid = requireUserId()
             val cleanSender = senderLabel.trim().take(40)
@@ -197,15 +194,15 @@ class LoveCornerRepository(
             require(cleanNote != null || cleanDrawing != null || cleanPhoto != null) {
                 "Agrega un dibujo, una foto o una nota antes de enviar."
             }
-            require((cleanDrawing?.length ?: 0) <= LoveCornerImageUtils.MAX_SINGLE_MEDIA_BASE64_CHARS) {
-                "El dibujo supera el tamaño permitido (<250 KB)."
+            require((cleanDrawing?.length ?: 0) < 250_000) {
+                "El dibujo supera el límite permitido (< 150 KB / 250,000 caracteres)."
             }
-            require((cleanPhoto?.length ?: 0) <= LoveCornerImageUtils.MAX_SINGLE_MEDIA_BASE64_CHARS) {
-                "La foto comprimida supera el límite permitido (<250 KB)."
+            require((cleanPhoto?.length ?: 0) < 250_000) {
+                "La foto comprimida supera el límite permitido (< 150 KB / 250,000 caracteres)."
             }
             val totalMediaChars = (cleanDrawing?.length ?: 0) + (cleanPhoto?.length ?: 0) + (cleanNote?.length ?: 0)
             require(totalMediaChars <= LoveCornerImageUtils.MAX_TOTAL_DOCUMENT_BYTES) {
-                "La tarjeta completa supera los 300 KB permitidos."
+                "La tarjeta completa supera los 250,000 caracteres permitidos."
             }
 
             runCatching {
@@ -214,9 +211,6 @@ class LoveCornerRepository(
                 }
             }
 
-            val docRef = db.collection(LOVE_CORNER_COLLECTION)
-                .document(generateChronologicalDescDocId())
-            docPath = docRef.path
             val card = LoveCard(
                 authorUid = uid,
                 roomCode = LOVE_CORNER_ROOM_CODE,
@@ -226,35 +220,18 @@ class LoveCornerRepository(
                 drawingBase64 = cleanDrawing,
                 photoBase64 = cleanPhoto
             )
-            val payload = card.toCreateMap()
-            withTimeout(UPLOAD_TIMEOUT_MS) {
-                suspendCancellableCoroutine<Unit> { continuation ->
-                    docRef.set(payload)
-                        .addOnSuccessListener {
-                            if (continuation.isActive) {
-                                continuation.resume(Unit)
-                            }
-                        }
-                        .addOnFailureListener { exception ->
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(exception)
-                            }
-                        }
-                        .addOnCanceledListener {
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(
-                                    IllegalStateException("El envío al buzón se canceló. Intenta de nuevo.")
-                                )
-                            }
-                        }
-                }
+            val datos = card.toCreateMap()
+            val docRef = withTimeout(UPLOAD_TIMEOUT_MS) {
+                db.collection(LOVE_CORNER_COLLECTION)
+                    .add(datos)
+                    .await()
             }
             Result.success(docRef.id)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(
                 IllegalStateException(
-                    "Se guardó en este dispositivo, pero tardó en sincronizar con la nube. Revisa tu conexión y toca 'Sincronizar ahora' en el muro.",
+                    "Fallo al guardar: Tiempo agotado (>10s) al conectar con Firestore. Verifica tu conexión.",
                     e
                 )
             )
@@ -262,7 +239,10 @@ class LoveCornerRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: e.message?.takeIf { it.isNotBlank() }
+                ?: e::class.java.simpleName
+            Result.failure(IllegalStateException("Fallo al guardar: $detail", e))
         }
     }
 
@@ -283,7 +263,7 @@ class LoveCornerRepository(
 
     companion object {
         const val LOVE_CORNER_QUERY_LIMIT = 25L
-        const val UPLOAD_TIMEOUT_MS = 18_000L
+        const val UPLOAD_TIMEOUT_MS = 10_000L
         const val SERVER_FETCH_TIMEOUT_MS = 12_000L
 
         fun generateChronologicalDescDocId(
