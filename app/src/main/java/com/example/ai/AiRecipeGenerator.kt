@@ -7,38 +7,18 @@ import com.example.domain.SoothingRecipeIdea
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val RECIPE_AI_TAG = "AiRecipeGenerator"
-private const val RECIPE_PRIMARY_TIMEOUT_MS = 25_000L
-private const val RECIPE_FALLBACK_TIMEOUT_MS = 35_000L
-
-private val RECIPE_TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val RECIPE_NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val RECIPE_TRANSIENT_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
+private const val RECIPE_TIMEOUT_MS = 35_000L
 
 sealed interface AiRecipeUiState {
     data object Idle : AiRecipeUiState
@@ -87,56 +67,19 @@ class AiRecipeGenerator {
         )
     }
 
-    private fun recipeGenerationConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = recipeSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private val recipeModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = recipeGenerationConfig(level),
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = recipeSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
             systemInstruction = systemPrompt
         )
-
-    private val primaryModel by lazy {
-        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
-    }
-
-    private val fallbackModel by lazy {
-        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-    }
-
-    private fun isTransientFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || RECIPE_NON_TRANSIENT_HTTP_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return RECIPE_TRANSIENT_HTTP_REGEX.containsMatchIn(message) ||
-                RECIPE_TRANSIENT_PHRASES.any { it in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
-        try {
-            return withTimeout(RECIPE_PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(RECIPE_AI_TAG, "Primary recipe model timed out; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(RECIPE_AI_TAG, "Primary recipe model hit transient error; falling back", e)
-        }
-        return withTimeout(RECIPE_FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
     fun buildRecipePrompt(
@@ -212,9 +155,9 @@ class AiRecipeGenerator {
     ): Result<SoothingRecipeIdea> {
         val prompt = buildRecipePrompt(ingredientsInput, symptomHint, patientName)
         return try {
-            val jsonString = runWithFallback { model ->
+            val jsonString = withTimeout(RECIPE_TIMEOUT_MS) {
                 val buffer = StringBuilder()
-                model.generateContentStream(prompt).collect { chunk ->
+                recipeModel.generateContentStream(prompt).collect { chunk ->
                     buffer.append(chunk.text.orEmpty())
                 }
                 buffer.toString()
@@ -225,7 +168,7 @@ class AiRecipeGenerator {
                 Result.success(parseRecipeJson(jsonString))
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(RECIPE_AI_TAG, "Recipe generation timed out after fallback", e)
+            Log.e(RECIPE_AI_TAG, "Recipe generation timed out", e)
             Result.failure(
                 IllegalStateException("La sugerencia tardó demasiado. Verifica tu conexión e inténtalo de nuevo.")
             )

@@ -65,8 +65,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.UUID
 
@@ -412,63 +412,35 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                 combine(
                     Firebase.auth.authStateFlow().map { it?.uid }.distinctUntilChanged(),
                     loveCornerRetryTriggerFlow
-                ) { uid, retryCount -> uid to retryCount }.collectLatest { (uid, retryCount) ->
+                ) { uid, _ -> uid }.collectLatest { uid ->
                     firebaseUserUidFlow.value = uid
                     if (uid == null) {
                         loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
                         return@collectLatest
                     }
 
-                    if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success || retryCount > 0) {
+                    if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
                         loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
                     }
 
-                    var serverSyncSettled = false
+                    loveCornerRepository.ensureNetworkEnabled()
                     try {
-                        supervisorScope {
-                            launch {
-                                val serverResult = loveCornerRepository.fetchCardsFromServer(
-                                    forceReconnect = retryCount > 0
-                                )
-                                serverSyncSettled = true
-                                serverResult.onSuccess { serverSnap ->
-                                    loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(
-                                        cards = serverSnap.cards,
-                                        isFromCache = serverSnap.isFromCache,
-                                        hasPendingWrites = serverSnap.hasPendingWrites
-                                    )
-                                    markLoveCardsSeenIfOpen(serverSnap.cards)
-                                }.onFailure { err ->
-                                    if (loveCornerWallStateFlow.value is LoveCornerWallUiState.Loading) {
-                                        loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
-                                            err.localizedMessage ?: "No se pudo conectar al buzón privado."
-                                        )
-                                    }
-                                }
-                            }
-
-                            loveCornerRepository.observeCards().collect { wallSnapshot ->
-                                if (wallSnapshot.isFromCache &&
-                                    wallSnapshot.cards.isEmpty() &&
-                                    !serverSyncSettled &&
-                                    loveCornerWallStateFlow.value is LoveCornerWallUiState.Loading
-                                ) {
-                                    return@collect
-                                }
-                                loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(
-                                    cards = wallSnapshot.cards,
-                                    isFromCache = wallSnapshot.isFromCache,
-                                    hasPendingWrites = wallSnapshot.hasPendingWrites
-                                )
-                                markLoveCardsSeenIfOpen(wallSnapshot.cards)
-                            }
+                        loveCornerRepository.observeCards().collect { wallSnapshot ->
+                            loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(
+                                cards = wallSnapshot.cards,
+                                isFromCache = wallSnapshot.isFromCache,
+                                hasPendingWrites = wallSnapshot.hasPendingWrites
+                            )
+                            markLoveCardsSeenIfOpen(wallSnapshot.cards)
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
-                            e.localizedMessage ?: "No se pudo conectar al buzón privado."
-                        )
+                        if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
+                            loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
+                                e.localizedMessage ?: "No se pudo abrir el buzón privado."
+                            )
+                        }
                     }
                 }
             }
@@ -481,27 +453,6 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         if (showLoveCornerFlow.value && (latestMillis > 0L || latestCard != null)) {
             pendingSurpriseCardFlow.value = null
             repository.markLoveCardsSeen(latestMillis, latestCard?.id)
-        }
-    }
-
-    private fun refreshLoveCornerFromServer(forceReconnect: Boolean) {
-        if (firebaseUserUidFlow.value == null) return
-        viewModelScope.launch {
-            val result = loveCornerRepository.fetchCardsFromServer(forceReconnect = forceReconnect)
-            result.onSuccess { serverSnap ->
-                loveCornerWallStateFlow.value = LoveCornerWallUiState.Success(
-                    cards = serverSnap.cards,
-                    isFromCache = serverSnap.isFromCache,
-                    hasPendingWrites = serverSnap.hasPendingWrites
-                )
-                markLoveCardsSeenIfOpen(serverSnap.cards)
-            }.onFailure { err ->
-                if (loveCornerWallStateFlow.value is LoveCornerWallUiState.Loading) {
-                    loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
-                        err.localizedMessage ?: "No se pudo conectar al buzón privado."
-                    )
-                }
-            }
         }
     }
 
@@ -979,7 +930,9 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                 repository.markLoveCardsSeen(latestMillis, latestCard?.id)
             }
         }
-        refreshLoveCornerFromServer(forceReconnect = false)
+        if (firebaseUserUidFlow.value != null) {
+            loveCornerRepository.ensureNetworkEnabled()
+        }
     }
 
     fun saveSurpriseCardToMemories(card: LoveCard, albumFeedback: String? = null) {
@@ -1027,6 +980,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun retryLoveCornerSync() {
+        loveCornerRepository.ensureNetworkEnabled()
         if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
             loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
         }
@@ -1045,30 +999,35 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         isSendingLoveCardFlow.value = true
         viewModelScope.launch {
             try {
-                val result = loveCornerRepository.sendLoveCard(
-                    senderLabel = senderLabel,
-                    canvasTheme = canvasTheme,
-                    noteText = noteText,
-                    drawingBase64 = drawingBase64,
-                    photoBase64 = photoBase64
-                )
+                val result = withTimeout(LoveCornerRepository.UPLOAD_TIMEOUT_MS + 1_000L) {
+                    loveCornerRepository.sendLoveCard(
+                        senderLabel = senderLabel,
+                        canvasTheme = canvasTheme,
+                        noteText = noteText,
+                        drawingBase64 = drawingBase64,
+                        photoBase64 = photoBase64
+                    )
+                }
                 result.onSuccess { cardId ->
                     repository.recordSentLoveCardId(cardId)
                     statusMessageFlow.value = "💌 ¡Enviado con éxito a Karen!"
-                    refreshLoveCornerFromServer(forceReconnect = false)
                     onSuccess()
                 }.onFailure { err ->
                     val rawMsg = err.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: err.message?.takeIf { it.isNotBlank() }
-                        ?: "No se pudo enviar la tarjeta. Revisa tu conexión."
-                    val message = if (rawMsg.startsWith("Fallo al guardar:")) rawMsg else "Fallo al guardar: $rawMsg"
+                        ?: "Verifica tu conexión e intenta de nuevo."
+                    val message = if (rawMsg.startsWith("Error al enviar")) rawMsg else "Error al enviar: $rawMsg"
                     statusMessageFlow.value = message
                     onError(message)
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                val message = "Error al enviar: Tiempo agotado (>8s). Verifica tu conexión."
+                statusMessageFlow.value = message
+                onError(message)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = "Fallo al guardar: ${e.message ?: "Error inesperado al guardar."}"
+                val message = "Error al enviar: ${e.message ?: "Intenta de nuevo."}"
                 statusMessageFlow.value = message
                 onError(message)
             } finally {

@@ -853,11 +853,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love corner drawing compresses strictly as JPEG under 150KB and 480px max edge with 10s upload timeout`() = runTest {
-        assertEquals(10_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
-        assertEquals(12_000L, com.example.data.LoveCornerRepository.SERVER_FETCH_TIMEOUT_MS)
-        assertEquals(480, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_EDGE_PX)
-        assertEquals(50, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
+    fun `love corner drawing compresses strictly as JPEG under 150KB and 500px max edge with 8s upload timeout`() = runTest {
+        assertEquals(8_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+        assertEquals(500, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_EDGE_PX)
+        assertEquals(75, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
         assertTrue(com.example.export.LoveCornerImageUtils.MAX_PHOTO_UPLOAD_BASE64_CHARS < 250_000)
 
         val strokes = listOf(
@@ -886,7 +885,7 @@ class ExampleRobolectricTest {
 
         val decoded = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmap(base64)
         assertNotNull(decoded)
-        assertTrue(maxOf(decoded!!.width, decoded.height) <= 480)
+        assertTrue(maxOf(decoded!!.width, decoded.height) <= 500)
 
         val (finalDrawing, finalPhoto) = com.example.export.LoveCornerImageUtils.ensureCombinedPayloadUnder300Kb(
             drawingBase64 = base64,

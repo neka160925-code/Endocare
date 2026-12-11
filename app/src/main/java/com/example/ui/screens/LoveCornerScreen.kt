@@ -503,7 +503,7 @@ fun LoveCornerScreen(
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        val errMsg = "Fallo al guardar: ${e.message ?: "No se pudo preparar la tarjeta."}"
+                                        val errMsg = "Error al enviar: ${e.message ?: "No se pudo preparar la tarjeta."}"
                                         sendErrorText = errMsg
                                         snackbarHostState.showSnackbar(errMsg)
                                     } finally {
@@ -732,11 +732,11 @@ private fun LoveWallContent(
         } else {
             item {
                 val (statusLabel, statusColor) = when (wallState) {
-                    is LoveCornerWallUiState.Loading -> "Conectando con el buzón…" to LavenderPrimary
-                    is LoveCornerWallUiState.Error -> "Sin conexión con la nube" to CoralSecondary
+                    is LoveCornerWallUiState.Loading -> "Cargando el buzón…" to LavenderPrimary
+                    is LoveCornerWallUiState.Error -> "Reintentando conexión…" to LavenderPrimary
                     is LoveCornerWallUiState.Success -> when {
-                        wallState.hasPendingWrites -> "⏳ Subiendo cambios a la nube…" to CoralSecondary
-                        wallState.isFromCache -> "Mostrando copia local · Toca Sincronizar" to LavenderPrimary
+                        wallState.hasPendingWrites -> "Sincronizando envío en segundo plano…" to LavenderPrimary
+                        wallState.isFromCache -> "Buzón disponible · Sincronizando al conectar" to SageTertiary
                         else -> "Buzón sincronizado · N & K" to SageTertiary
                     }
                 }

@@ -40,9 +40,9 @@ data class CompressedPhotoResult(
 
 object LoveCornerImageUtils {
 
-    const val MAX_UPLOAD_EDGE_PX = 480
+    const val MAX_UPLOAD_EDGE_PX = 500
     const val MAX_UPLOAD_WIDTH_PX = MAX_UPLOAD_EDGE_PX
-    const val JPEG_UPLOAD_QUALITY = 50
+    const val JPEG_UPLOAD_QUALITY = 75
     const val MAX_SINGLE_MEDIA_BYTES = 148 * 1024 // < 150 KB binario
     const val MAX_SINGLE_MEDIA_BASE64_CHARS = 249_999 // < 250,000 caracteres
     const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 198_000 // <= ~148 KB JPEG en Base64
@@ -66,7 +66,7 @@ object LoveCornerImageUtils {
     suspend fun renderStrokesToBase64Async(
         strokes: List<NormalizedStroke>,
         theme: CanvasBackgroundTheme
-    ): String? = withContext(Dispatchers.Default) {
+    ): String? = withContext(Dispatchers.IO) {
         renderStrokesToBase64(strokes = strokes, theme = theme)
     }
 
@@ -74,7 +74,7 @@ object LoveCornerImageUtils {
         strokes: List<NormalizedStroke>,
         theme: CanvasBackgroundTheme,
         width: Int = MAX_UPLOAD_EDGE_PX,
-        height: Int = 343
+        height: Int = 357
     ): String? {
         if (strokes.isEmpty()) return null
         val safeW = width.coerceAtLeast(1)
@@ -142,14 +142,10 @@ object LoveCornerImageUtils {
     suspend fun compressGalleryPhotoForUpload(
         context: Context,
         uri: Uri
-    ): Result<CompressedPhotoResult> {
-        val rawBitmap = withContext(Dispatchers.IO) {
-            decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_EDGE_PX)
-        } ?: return Result.failure(IllegalStateException("No se pudo leer la foto seleccionada."))
-
-        return withContext(Dispatchers.Default) {
-            compressBitmapToPhotoResult(rawBitmap)
-        }
+    ): Result<CompressedPhotoResult> = withContext(Dispatchers.IO) {
+        val rawBitmap = decodeScaledBitmapFromUri(context, uri, maxEdgePx = MAX_UPLOAD_EDGE_PX)
+            ?: return@withContext Result.failure(IllegalStateException("No se pudo leer la foto seleccionada."))
+        compressBitmapToPhotoResult(rawBitmap)
     }
 
     fun compressGalleryPhotoUnder350Kb(
@@ -193,7 +189,7 @@ object LoveCornerImageUtils {
         drawingBase64: String?,
         photoBase64: String?,
         noteText: String?
-    ): Pair<String?, String?> = withContext(Dispatchers.Default) {
+    ): Pair<String?, String?> = withContext(Dispatchers.IO) {
         val noteBytes = noteText?.toByteArray(Charsets.UTF_8)?.size ?: 0
         val overheadBytes = 1024 + noteBytes
         val allowedMediaChars = (MAX_TOTAL_DOCUMENT_BYTES - overheadBytes).coerceAtLeast(80 * 1024)
@@ -229,7 +225,7 @@ object LoveCornerImageUtils {
             compressBitmapToJpegBase64(
                 source = decoded,
                 maxEdgePx = maxEdgePx,
-                initialQuality = 45,
+                initialQuality = 60,
                 maxBase64Chars = maxBase64Chars
             ).first.ifBlank { base64 }
         } finally {
@@ -264,7 +260,7 @@ object LoveCornerImageUtils {
         var finalBytes = ByteArray(0)
         var finalBase64 = ""
 
-        val qualitySteps = listOf(initialQuality.coerceIn(25, JPEG_UPLOAD_QUALITY), 40, 32, 25)
+        val qualitySteps = listOf(initialQuality.coerceIn(25, JPEG_UPLOAD_QUALITY), 60, 48, 36, 28)
         for (scaleAttempt in 0 until 4) {
             for (q in qualitySteps) {
                 val candidate = ByteArrayOutputStream().use { out ->

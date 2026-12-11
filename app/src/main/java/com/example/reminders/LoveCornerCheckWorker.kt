@@ -40,7 +40,7 @@ class LoveCornerCheckWorker(
             val snapshot = db.collection(LOVE_CORNER_COLLECTION)
                 .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
                 .limit(LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
-                .get(com.google.firebase.firestore.Source.SERVER)
+                .get()
                 .await()
 
             val latestCard = snapshot.toObjects(
