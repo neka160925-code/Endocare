@@ -198,13 +198,8 @@ private fun EndoCareAppRoot(
     }
 
     LaunchedEffect(Unit) {
+        GoogleAuthHelper.attemptAnonymousSignIn(rootContext, rootScope)
         viewModel.ensureRootSurpriseObserverStarted()
-    }
-
-    LaunchedEffect(canHandleShortcut) {
-        if (canHandleShortcut && uiState.firebaseUserUid == null) {
-            GoogleAuthHelper.attemptAutoSignIn(rootContext, rootScope)
-        }
     }
 
     LaunchedEffect(pendingShortcutAction, canHandleShortcut) {

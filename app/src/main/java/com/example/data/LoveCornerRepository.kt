@@ -1,7 +1,9 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
+import com.example.auth.GoogleAuthHelper
 import com.example.export.LoveCornerImageUtils
 import com.example.model.CanvasBackgroundTheme
 import com.example.model.LOVE_CORNER_COLLECTION
@@ -39,9 +41,18 @@ class LoveCornerRepository(
         createOfflineEnabledFirestore(context.applicationContext)
     )
 
-    private fun requireUserId(): String {
-        return auth.currentUser?.uid
-            ?: throw IllegalStateException("Inicia sesión con Google para sincronizar el Rincón N & K.")
+    suspend fun ensureSignedInUserId(forceRetry: Boolean = false): String {
+        val result = GoogleAuthHelper.resolveAnonymousUid(
+            currentUidProvider = { auth.currentUser?.uid },
+            signInAnonymouslyAction = { auth.signInAnonymously().await().user?.uid },
+            forceRetry = forceRetry
+        )
+        return result.getOrElse { err ->
+            throw IllegalStateException(
+                err.localizedMessage ?: err.message ?: "No se pudo autenticar de forma anónima en Firebase.",
+                err
+            )
+        }
     }
 
     fun ensureNetworkEnabled() {
@@ -50,8 +61,11 @@ class LoveCornerRepository(
 
     fun observeLatestCard(): Flow<LoveCard?> = callbackFlow {
         val uid = try {
-            requireUserId()
+            ensureSignedInUserId()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Error en signInAnonymously al observar buzón: ${e.message}", e)
             close(e)
             return@callbackFlow
         }
@@ -64,6 +78,7 @@ class LoveCornerRepository(
                     if (auth.currentUser?.uid == uid) {
                         handleFirestoreError(error, OperationType.LIST, LOVE_CORNER_COLLECTION)
                     }
+                    Log.e(TAG, "Error en listener de buzón: ${error.message}", error)
                     close(error)
                     return@addSnapshotListener
                 }
@@ -79,8 +94,11 @@ class LoveCornerRepository(
 
     fun observeCards(): Flow<LoveCornerWallSnapshot> = callbackFlow {
         val uid = try {
-            requireUserId()
+            ensureSignedInUserId()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Error en signInAnonymously al abrir muro: ${e.message}", e)
             close(e)
             return@callbackFlow
         }
@@ -93,6 +111,7 @@ class LoveCornerRepository(
                     if (auth.currentUser?.uid == uid) {
                         handleFirestoreError(error, OperationType.LIST, LOVE_CORNER_COLLECTION)
                     }
+                    Log.e(TAG, "Error al escuchar tarjetas de Firestore: ${error.message}", error)
                     close(error)
                     return@addSnapshotListener
                 }
@@ -122,7 +141,6 @@ class LoveCornerRepository(
     ): Result<String> {
         val docPath = LOVE_CORNER_COLLECTION
         return try {
-            val uid = requireUserId()
             val cleanSender = senderLabel.trim().take(40)
             require(cleanSender.isNotEmpty()) { "El nombre de quien envía no puede estar vacío." }
 
@@ -151,59 +169,64 @@ class LoveCornerRepository(
 
             ensureNetworkEnabled()
 
-            val card = LoveCard(
-                authorUid = uid,
-                roomCode = LOVE_CORNER_ROOM_CODE,
-                senderLabel = cleanSender,
-                canvasTheme = canvasTheme.wireValue,
-                noteText = cleanNote,
-                drawingBase64 = cleanDrawing,
-                photoBase64 = cleanPhoto
-            )
-            val datos = card.toCreateMap()
             val docRef = withTimeout(UPLOAD_TIMEOUT_MS) {
+                val uid = ensureSignedInUserId(forceRetry = true)
+                val card = LoveCard(
+                    authorUid = uid,
+                    roomCode = LOVE_CORNER_ROOM_CODE,
+                    senderLabel = cleanSender,
+                    canvasTheme = canvasTheme.wireValue,
+                    noteText = cleanNote,
+                    drawingBase64 = cleanDrawing,
+                    photoBase64 = cleanPhoto
+                )
+                val datos = card.toCreateMap()
                 db.collection(LOVE_CORNER_COLLECTION)
                     .add(datos)
                     .await()
             }
             Result.success(docRef.id)
         } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Timeout al guardar en Firestore (>8s)", e)
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(
                 IllegalStateException(
-                    "Error al enviar: Tiempo agotado (>8s). Verifica tu conexión e intenta de nuevo.",
+                    "Error al guardar: Tiempo agotado (>8s). Verifica tu conexión e intenta de nuevo.",
                     e
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Error al guardar en Firestore: ${e.message}", e)
             handleFirestoreError(e, OperationType.CREATE, docPath)
             val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: e.message?.takeIf { it.isNotBlank() }
                 ?: e::class.java.simpleName
-            Result.failure(IllegalStateException("Error al enviar: $detail", e))
+            Result.failure(IllegalStateException("Error al guardar: $detail", e))
         }
     }
 
     suspend fun deleteLoveCard(cardId: String): Result<Unit> {
         val docPath = "$LOVE_CORNER_COLLECTION/$cardId"
         return try {
-            requireUserId()
             require(cardId.isNotBlank()) { "Identificador de tarjeta inválido." }
             withTimeout(UPLOAD_TIMEOUT_MS) {
+                ensureSignedInUserId(forceRetry = true)
                 db.collection(LOVE_CORNER_COLLECTION).document(cardId).delete().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Error al eliminar tarjeta $cardId: ${e.message}", e)
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
 
     companion object {
+        private const val TAG = "LoveCornerRepository"
         const val LOVE_CORNER_QUERY_LIMIT = 25L
         const val UPLOAD_TIMEOUT_MS = 8_000L
 

@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.R
+import com.example.auth.GoogleAuthHelper
 import com.example.data.EndoCareRepository
 import com.example.data.LoveCornerRepository
 import com.example.data.OperationType
@@ -28,8 +29,9 @@ class LoveCornerCheckWorker(
     override suspend fun doWork(): Result {
         LoveCornerNotificationHelper.ensureNotificationChannel(applicationContext)
 
-        val currentUser = Firebase.auth.currentUser
-        if (currentUser == null || currentUser.uid.isBlank()) {
+        val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: GoogleAuthHelper.ensureAnonymousSession(applicationContext).getOrNull()
+        if (uid.isNullOrBlank()) {
             LoveCornerNotificationHelper.scheduleOneMinuteCheck(applicationContext, immediate = false)
             return Result.success()
         }

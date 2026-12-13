@@ -1,32 +1,22 @@
 package com.example.auth
 
-import android.app.Activity
 import android.content.Context
 import android.util.Log
-import androidx.credentials.ClearCredentialStateRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.ui.screens.findFragmentActivity
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -39,7 +29,19 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object GoogleAuthHelper {
 
     private const val TAG = "GoogleAuthHelper"
-    private val autoSignInInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    const val ANON_AUTH_TIMEOUT_MS = 8_000L
+    private const val FAILURE_COOLDOWN_MS = 5_000L
+
+    private val anonymousAuthMutex = Mutex()
+    @Volatile
+    private var lastFailureAtMs: Long = 0L
+    @Volatile
+    private var lastFailureError: Throwable? = null
+
+    fun resetAuthBackoff() {
+        lastFailureAtMs = 0L
+        lastFailureError = null
+    }
 
     private fun isFirebaseReady(context: Context): Boolean {
         return runCatching {
@@ -50,143 +52,83 @@ object GoogleAuthHelper {
         }.getOrDefault(false)
     }
 
-    private fun resolveWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId == 0) return null
-        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
-
-    fun attemptAutoSignIn(
-        context: Context,
-        scope: CoroutineScope,
-        onAuthSuccess: () -> Unit = {},
-        onUnauthenticated: () -> Unit = {}
-    ) {
-        if (!isFirebaseReady(context)) {
-            onUnauthenticated()
-            return
+    internal suspend fun resolveAnonymousUid(
+        currentUidProvider: () -> String?,
+        signInAnonymouslyAction: suspend () -> String?,
+        nowMsProvider: () -> Long = { System.currentTimeMillis() },
+        forceRetry: Boolean = false
+    ): Result<String> {
+        val existingUid = currentUidProvider()?.takeIf { it.isNotBlank() }
+        if (existingUid != null) {
+            return Result.success(existingUid)
         }
-        if (Firebase.auth.currentUser != null) {
-            onAuthSuccess()
-            return
-        }
-        if (!autoSignInInFlight.compareAndSet(false, true)) {
-            return
-        }
-        val activity = context.findFragmentActivity()
-        if (activity == null) {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-        val clientId = resolveWebClientId(context)
-        if (clientId == null) {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-
-        val credentialManager = CredentialManager.create(activity)
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
-        scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(
-                        GoogleAuthProvider.getCredential(token, null)
-                    ).await()
-                    onAuthSuccess()
-                } else {
-                    onUnauthenticated()
-                }
-            } catch (_: Exception) {
-                onUnauthenticated()
-            } finally {
-                autoSignInInFlight.set(false)
+        return anonymousAuthMutex.withLock {
+            val lockedUid = currentUidProvider()?.takeIf { it.isNotBlank() }
+            if (lockedUid != null) {
+                return@withLock Result.success(lockedUid)
             }
-        }
-    }
-
-    fun signInWithGoogle(
-        context: Context,
-        scope: CoroutineScope,
-        onAuthSuccess: () -> Unit,
-        onAuthError: (String) -> Unit,
-        onAuthCancelled: () -> Unit
-    ) {
-        if (!isFirebaseReady(context)) {
-            onAuthError("Firebase no está habilitado en este proyecto.")
-            return
-        }
-        val activity: Activity = context.findFragmentActivity() ?: run {
-            onAuthError("No se pudo iniciar Google Sign-In desde este contexto.")
-            return
-        }
-        val clientId = resolveWebClientId(context) ?: run {
-            onAuthError("Falta configuración de Google Sign-In (google-services.json / default_web_client_id).")
-            return
-        }
-
-        val credentialManager = CredentialManager.create(activity)
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-
-        scope.launch {
+            val now = nowMsProvider()
+            val recentFailure = lastFailureError
+            if (!forceRetry && recentFailure != null && (now - lastFailureAtMs) < FAILURE_COOLDOWN_MS) {
+                return@withLock Result.failure(recentFailure)
+            }
             try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(
-                        GoogleAuthProvider.getCredential(token, null)
-                    ).await()
-                    onAuthSuccess()
-                } else {
-                    onAuthError("Tipo de credencial inesperado.")
-                }
-            } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
-                onAuthCancelled()
+                val uid = withTimeout(ANON_AUTH_TIMEOUT_MS) {
+                    signInAnonymouslyAction()
+                }?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Firebase devolvió un usuario anónimo vacío.")
+                lastFailureAtMs = 0L
+                lastFailureError = null
+                Log.i(TAG, "Sesión anónima iniciada automáticamente: uid=$uid")
+                Result.success(uid)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Google Sign-In failed", e)
-                onAuthError(e.localizedMessage ?: "No se pudo iniciar sesión con Google.")
+                lastFailureAtMs = nowMsProvider()
+                lastFailureError = e
+                Log.e(TAG, "Error en signInAnonymously: ${e.message}", e)
+                Result.failure(e)
             }
         }
     }
 
-    fun signOut(
+    suspend fun ensureAnonymousSession(
+        context: Context,
+        auth: FirebaseAuth = Firebase.auth,
+        forceRetry: Boolean = false
+    ): Result<String> {
+        if (!isFirebaseReady(context)) {
+            val error = IllegalStateException("Firebase no está inicializado en este proyecto.")
+            Log.e(TAG, "ensureAnonymousSession: Firebase no inicializado", error)
+            return Result.failure(error)
+        }
+        return resolveAnonymousUid(
+            currentUidProvider = { auth.currentUser?.uid },
+            signInAnonymouslyAction = { auth.signInAnonymously().await().user?.uid },
+            forceRetry = forceRetry
+        )
+    }
+
+    fun attemptAnonymousSignIn(
         context: Context,
         scope: CoroutineScope,
-        onComplete: () -> Unit = {}
+        forceRetry: Boolean = false,
+        onAuthSuccess: (String) -> Unit = {},
+        onAuthError: (String) -> Unit = {}
     ) {
-        val credentialManager = CredentialManager.create(context)
-        scope.launch {
-            withContext(NonCancellable) {
-                try {
-                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to clear credential state: ${e.message}")
-                } finally {
-                    if (isFirebaseReady(context)) {
-                        Firebase.auth.signOut()
-                    }
-                    onComplete()
-                }
+        if (isFirebaseReady(context)) {
+            val currentUid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            if (currentUid != null) {
+                onAuthSuccess(currentUid)
+                return
             }
+        }
+        scope.launch {
+            ensureAnonymousSession(context = context, forceRetry = forceRetry)
+                .onSuccess { uid -> onAuthSuccess(uid) }
+                .onFailure { err ->
+                    onAuthError(err.localizedMessage ?: err.message ?: "Error al autenticar de forma anónima.")
+                }
         }
     }
 }

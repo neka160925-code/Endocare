@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -181,8 +182,6 @@ fun LoveCornerScreen(
 
     var selectedTabIndex by remember(isSenderMode) { mutableIntStateOf(0) }
     var showSenderKeyDialog by remember { mutableStateOf(false) }
-    var authErrorText by remember { mutableStateOf<String?>(null) }
-    var isSigningIn by remember { mutableStateOf(false) }
     var isPreparingUpload by remember { mutableStateOf(false) }
     var sendErrorText by remember { mutableStateOf<String?>(null) }
 
@@ -205,10 +204,17 @@ fun LoveCornerScreen(
         }
     }
 
-    // Attempt silent Credential Manager sign-in on open
+    // Automatic background anonymous auth without blocking UI
     LaunchedEffect(Unit) {
         if (firebaseUserUid == null) {
-            GoogleAuthHelper.attemptAutoSignIn(context, scope)
+            GoogleAuthHelper.attemptAnonymousSignIn(
+                context = context,
+                scope = scope,
+                onAuthError = { errMsg ->
+                    Log.e("LoveCornerScreen", "Error en signInAnonymously: $errMsg")
+                    sendErrorText = "Error de conexión: $errMsg"
+                }
+            )
         }
     }
 
@@ -376,23 +382,6 @@ fun LoveCornerScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (isSenderMode && selectedTabIndex == 1) {
                         DrawingStudioContent(
-                            firebaseUserUid = firebaseUserUid,
-                            isSigningIn = isSigningIn,
-                            authErrorText = authErrorText,
-                            onStartGoogleSignIn = {
-                                isSigningIn = true
-                                authErrorText = null
-                                GoogleAuthHelper.signInWithGoogle(
-                                    context = context,
-                                    scope = scope,
-                                    onAuthSuccess = { isSigningIn = false },
-                                    onAuthError = { msg ->
-                                        isSigningIn = false
-                                        authErrorText = msg
-                                    },
-                                    onAuthCancelled = { isSigningIn = false }
-                                )
-                            },
                             senderLabel = senderLabel,
                             onSenderLabelChange = { senderLabel = it.take(40) },
                             noteText = noteText,
@@ -494,6 +483,7 @@ fun LoveCornerScreen(
                                             },
                                             { errMsg ->
                                                 isPreparingUpload = false
+                                                Log.e("LoveCornerScreen", "Error al guardar en Firestore: $errMsg")
                                                 sendErrorText = errMsg
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(errMsg)
@@ -503,7 +493,8 @@ fun LoveCornerScreen(
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        val errMsg = "Error al enviar: ${e.message ?: "No se pudo preparar la tarjeta."}"
+                                        Log.e("LoveCornerScreen", "Error preparando envío: ${e.message}", e)
+                                        val errMsg = "Error al guardar: ${e.message ?: "No se pudo preparar la tarjeta."}"
                                         sendErrorText = errMsg
                                         snackbarHostState.showSnackbar(errMsg)
                                     } finally {
@@ -517,8 +508,6 @@ fun LoveCornerScreen(
                             wallState = wallState,
                             isSenderMode = isSenderMode,
                             firebaseUserUid = firebaseUserUid,
-                            isSigningIn = isSigningIn,
-                            authErrorText = authErrorText,
                             hasNotificationPermission = hasNotifPermission,
                             onRequestNotificationPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -530,23 +519,6 @@ fun LoveCornerScreen(
                                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 }
-                            },
-                            onStartGoogleSignIn = {
-                                isSigningIn = true
-                                authErrorText = null
-                                GoogleAuthHelper.signInWithGoogle(
-                                    context = context,
-                                    scope = scope,
-                                    onAuthSuccess = { isSigningIn = false },
-                                    onAuthError = { msg ->
-                                        isSigningIn = false
-                                        authErrorText = msg
-                                    },
-                                    onAuthCancelled = { isSigningIn = false }
-                                )
-                            },
-                            onSignOut = {
-                                GoogleAuthHelper.signOut(context, scope)
                             },
                             onRetrySync = onRetrySync,
                             onDownloadCard = { card ->
@@ -656,12 +628,8 @@ private fun LoveWallContent(
     wallState: LoveCornerWallUiState,
     isSenderMode: Boolean,
     firebaseUserUid: String?,
-    isSigningIn: Boolean,
-    authErrorText: String?,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
-    onStartGoogleSignIn: () -> Unit,
-    onSignOut: () -> Unit,
     onRetrySync: () -> Unit,
     onDownloadCard: (LoveCard) -> Unit,
     onDeleteCard: (String) -> Unit
@@ -721,165 +689,147 @@ private fun LoveWallContent(
             }
         }
 
-        if (firebaseUserUid == null) {
-            item {
-                GoogleSyncSignInCard(
-                    isSigningIn = isSigningIn,
-                    authErrorText = authErrorText,
-                    onSignIn = onStartGoogleSignIn
-                )
-            }
-        } else {
-            item {
-                val (statusLabel, statusColor) = when (wallState) {
-                    is LoveCornerWallUiState.Loading -> "Cargando el buzón…" to LavenderPrimary
-                    is LoveCornerWallUiState.Error -> "Reintentando conexión…" to LavenderPrimary
-                    is LoveCornerWallUiState.Success -> when {
-                        wallState.hasPendingWrites -> "Sincronizando envío en segundo plano…" to LavenderPrimary
-                        wallState.isFromCache -> "Buzón disponible · Sincronizando al conectar" to SageTertiary
-                        else -> "Buzón sincronizado · N & K" to SageTertiary
-                    }
+        item {
+            val (statusLabel, statusColor) = when (wallState) {
+                is LoveCornerWallUiState.Loading -> "Cargando el buzón…" to LavenderPrimary
+                is LoveCornerWallUiState.Error -> "Reintentando conexión…" to LavenderPrimary
+                is LoveCornerWallUiState.Success -> when {
+                    wallState.hasPendingWrites -> "Sincronizando envío en segundo plano…" to LavenderPrimary
+                    wallState.isFromCache -> "Buzón disponible · Sincronizando al conectar" to SageTertiary
+                    else -> "Buzón sincronizado · N & K" to SageTertiary
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = statusColor,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onRetrySync,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("love_corner_sync_button")
                 ) {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = statusColor,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Sincronizar buzón ahora",
+                        tint = LavenderPrimary
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onRetrySync,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("love_corner_sync_button")
+                }
+            }
+        }
+
+        when (wallState) {
+            is LoveCornerWallUiState.Loading -> {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Sincronizar buzón ahora",
-                                tint = LavenderPrimary
+                            CircularProgressIndicator(color = LavenderPrimary)
+                            Text(
+                                text = "Abriendo el buzón privado…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(
-                            onClick = onSignOut,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Cambiar cuenta")
-                        }
                     }
                 }
             }
-
-            when (wallState) {
-                is LoveCornerWallUiState.Loading -> {
-                    item {
-                        Box(
+            is LoveCornerWallUiState.Error -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = CoralSecondary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, CoralSecondary.copy(alpha = 0.45f))
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 40.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Text(
+                                text = "Sin conexión al buzón en este momento",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = wallState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onRetrySync,
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                CircularProgressIndicator(color = LavenderPrimary)
-                                Text(
-                                    text = "Abriendo el buzón privado…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Reintentar sincronización")
                             }
                         }
                     }
                 }
-                is LoveCornerWallUiState.Error -> {
+            }
+            is LoveCornerWallUiState.Success -> {
+                if (wallState.cards.isEmpty()) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = CoralSecondary.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, CoralSecondary.copy(alpha = 0.45f))
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = LavenderPrimary,
+                                    modifier = Modifier.size(32.dp)
+                                )
                                 Text(
-                                    text = "Sin conexión al buzón en este momento",
+                                    text = "Tu muro está listo para su primera tarjeta",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = wallState.message,
+                                    text = if (isSenderMode) {
+                                        "Pasa a la pestaña Estudio de Dibujo para enviar la primera nota o ilustración."
+                                    } else {
+                                        "Cuando llegue un dibujo, foto o nota especial aparecerá aquí automáticamente."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
-                                OutlinedButton(
-                                    onClick = onRetrySync,
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Refresh, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Reintentar sincronización")
-                                }
                             }
                         }
                     }
-                }
-                is LoveCornerWallUiState.Success -> {
-                    if (wallState.cards.isEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = LavenderPrimary,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                    Text(
-                                        text = "Tu muro está listo para su primera tarjeta",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = if (isSenderMode) {
-                                            "Pasa a la pestaña Estudio de Dibujo para enviar la primera nota o ilustración."
-                                        } else {
-                                            "Cuando llegue un dibujo, foto o nota especial aparecerá aquí automáticamente."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        items(wallState.cards, key = { it.id }) { card ->
-                            LoveCardWallItem(
-                                card = card,
-                                canDelete = isSenderMode && card.authorUid == firebaseUserUid,
-                                onDownload = { onDownloadCard(card) },
-                                onDelete = { onDeleteCard(card.id) }
-                            )
-                        }
+                } else {
+                    items(wallState.cards, key = { it.id }) { card ->
+                        LoveCardWallItem(
+                            card = card,
+                            canDelete = isSenderMode && card.authorUid == firebaseUserUid,
+                            onDownload = { onDownloadCard(card) },
+                            onDelete = { onDeleteCard(card.id) }
+                        )
                     }
                 }
             }
@@ -949,64 +899,6 @@ private fun KarenDedicationBanner() {
                 color = LetterSignatureGoldCoral,
                 modifier = Modifier.align(Alignment.End)
             )
-        }
-    }
-}
-
-@Composable
-private fun GoogleSyncSignInCard(
-    isSigningIn: Boolean,
-    authErrorText: String?,
-    onSignIn: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, LavenderPrimary.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Conecta tu buzón privado",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Inicia sesión con Google para sincronizar de forma privada las notas, fotos y dibujos entre ambos dispositivos.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (!authErrorText.isNullOrBlank()) {
-                Text(
-                    text = authErrorText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CoralSecondary
-                )
-            }
-            Button(
-                onClick = onSignIn,
-                enabled = !isSigningIn,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("love_corner_google_signin_button")
-            ) {
-                if (isSigningIn) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Conectando…")
-                } else {
-                    Text("Conectar con Google")
-                }
-            }
         }
     }
 }
@@ -1162,10 +1054,6 @@ private fun LoveCardWallItem(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DrawingStudioContent(
-    firebaseUserUid: String?,
-    isSigningIn: Boolean,
-    authErrorText: String?,
-    onStartGoogleSignIn: () -> Unit,
     senderLabel: String,
     onSenderLabelChange: (String) -> Unit,
     noteText: String,
@@ -1200,15 +1088,6 @@ private fun DrawingStudioContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (firebaseUserUid == null) {
-            item {
-                GoogleSyncSignInCard(
-                    isSigningIn = isSigningIn,
-                    authErrorText = authErrorText,
-                    onSignIn = onStartGoogleSignIn
-                )
-            }
-        }
 
         // Sender identification
         item {
@@ -1671,16 +1550,9 @@ private fun DrawingStudioContent(
                         )
                     }
                 }
-                if (firebaseUserUid == null) {
-                    Text(
-                        text = "Conecta tu cuenta de Google arriba para poder enviar tarjetas al buzón.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 Button(
                     onClick = onSend,
-                    enabled = firebaseUserUid != null && hasContent && !isSending && !isCompressingPhoto,
+                    enabled = hasContent && !isSending && !isCompressingPhoto,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)

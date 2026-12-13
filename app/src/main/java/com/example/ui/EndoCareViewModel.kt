@@ -2,12 +2,14 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiRecipeGenerator
 import com.example.ai.AiRecipeUiState
 import com.example.ai.WellnessAiAssistant
 import com.example.ai.WellnessAiUiState
+import com.example.auth.GoogleAuthHelper
 import com.example.auth.authStateFlow
 import com.example.data.BackupPayload
 import com.example.data.EndoCareRepository
@@ -359,11 +361,13 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     Firebase.auth.authStateFlow().map { it?.uid }.distinctUntilChanged(),
                     loveCornerRetryTriggerFlow
                 ) { uid, _ -> uid }.collectLatest { uid ->
-                    firebaseUserUidFlow.value = uid
-                    if (uid == null) {
+                    if (uid.isNullOrBlank()) {
+                        firebaseUserUidFlow.value = null
                         pendingSurpriseCardFlow.value = null
+                        GoogleAuthHelper.ensureAnonymousSession(getApplication())
                         return@collectLatest
                     }
+                    firebaseUserUidFlow.value = uid
 
                     try {
                         loveCornerRepository.observeLatestCard().collect { latestCard ->
@@ -387,8 +391,8 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        // Wall observer surfaces sync errors cleanly when Love Corner is opened.
+                    } catch (e: Exception) {
+                        Log.e("EndoCareViewModel", "Error observando último mensaje: ${e.message}", e)
                     }
                 }
             }
@@ -413,11 +417,24 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     Firebase.auth.authStateFlow().map { it?.uid }.distinctUntilChanged(),
                     loveCornerRetryTriggerFlow
                 ) { uid, _ -> uid }.collectLatest { uid ->
-                    firebaseUserUidFlow.value = uid
-                    if (uid == null) {
-                        loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
+                    if (uid.isNullOrBlank()) {
+                        firebaseUserUidFlow.value = null
+                        if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
+                            loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
+                        }
+                        val authResult = GoogleAuthHelper.ensureAnonymousSession(getApplication())
+                        if (authResult.isFailure) {
+                            val err = authResult.exceptionOrNull()
+                            val detail = err?.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: err?.message?.takeIf { it.isNotBlank() }
+                                ?: "No se pudo iniciar sesión anónima en Firebase."
+                            if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
+                                loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(detail)
+                            }
+                        }
                         return@collectLatest
                     }
+                    firebaseUserUidFlow.value = uid
 
                     if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
                         loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
@@ -436,9 +453,10 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        Log.e("EndoCareViewModel", "Error observando muro Rincón N & K: ${e.message}", e)
                         if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
                             loveCornerWallStateFlow.value = LoveCornerWallUiState.Error(
-                                e.localizedMessage ?: "No se pudo abrir el buzón privado."
+                                e.localizedMessage ?: e.message ?: "No se pudo abrir el buzón privado."
                             )
                         }
                     }
@@ -980,6 +998,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun retryLoveCornerSync() {
+        GoogleAuthHelper.resetAuthBackoff()
         loveCornerRepository.ensureNetworkEnabled()
         if (loveCornerWallStateFlow.value !is LoveCornerWallUiState.Success) {
             loveCornerWallStateFlow.value = LoveCornerWallUiState.Loading
@@ -1015,19 +1034,25 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                 }.onFailure { err ->
                     val rawMsg = err.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: err.message?.takeIf { it.isNotBlank() }
-                        ?: "Verifica tu conexión e intenta de nuevo."
-                    val message = if (rawMsg.startsWith("Error al enviar")) rawMsg else "Error al enviar: $rawMsg"
+                        ?: err::class.java.simpleName
+                    Log.e("EndoCareViewModel", "Error al guardar tarjeta en Firestore: $rawMsg", err)
+                    val message = if (rawMsg.startsWith("Error al")) rawMsg else "Error al guardar: $rawMsg"
                     statusMessageFlow.value = message
                     onError(message)
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                val message = "Error al enviar: Tiempo agotado (>8s). Verifica tu conexión."
+                Log.e("EndoCareViewModel", "Timeout al guardar tarjeta en Firestore (>8s)", e)
+                val message = "Error al guardar: Tiempo agotado (>8s). Verifica tu conexión."
                 statusMessageFlow.value = message
                 onError(message)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = "Error al enviar: ${e.message ?: "Intenta de nuevo."}"
+                val rawMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: e::class.java.simpleName
+                Log.e("EndoCareViewModel", "Error inesperado al guardar en Firestore: $rawMsg", e)
+                val message = "Error al guardar: $rawMsg"
                 statusMessageFlow.value = message
                 onError(message)
             } finally {
