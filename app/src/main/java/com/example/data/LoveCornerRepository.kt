@@ -82,10 +82,9 @@ class LoveCornerRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val latest = snapshot?.toObjects(
-                    LoveCard::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
+                val latest = snapshot?.documents
+                    ?.map { it.toLoveCard() }
+                    ?.maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
                 trySend(latest)
             }
 
@@ -116,10 +115,9 @@ class LoveCornerRepository(
                     return@addSnapshotListener
                 }
                 if (snapshot == null) return@addSnapshotListener
-                val cards = snapshot.toObjects(
-                    LoveCard::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                val cards = snapshot.documents
+                    .map { it.toLoveCard() }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 trySend(
                     LoveCornerWallSnapshot(
                         cards = cards,
@@ -132,6 +130,21 @@ class LoveCornerRepository(
         awaitClose { registration.remove() }
     }
 
+    private fun DocumentSnapshot.toLoveCard(): LoveCard {
+        return LoveCard(
+            id = id,
+            authorUid = getString("authorUid").orEmpty(),
+            roomCode = getString("roomCode") ?: LOVE_CORNER_ROOM_CODE,
+            senderLabel = getString("senderLabel")?.takeIf { it.isNotBlank() } ?: "N ❤️",
+            canvasTheme = getString("canvasTheme") ?: CanvasBackgroundTheme.CREAM.wireValue,
+            noteText = getString("noteText"),
+            drawingBase64 = getString("drawingBase64"),
+            photoBase64 = getString("photoBase64"),
+            createdAt = getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
     suspend fun sendLoveCard(
         senderLabel: String,
         canvasTheme: CanvasBackgroundTheme,
@@ -141,6 +154,13 @@ class LoveCornerRepository(
     ): Result<String> {
         val docPath = LOVE_CORNER_COLLECTION
         return try {
+            val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: return Result.failure(
+                    IllegalStateException(
+                        "Error al guardar: Sesión anónima aún conectándose. Espera un momento e intenta de nuevo."
+                    )
+                )
+
             val cleanSender = senderLabel.trim().take(40)
             require(cleanSender.isNotEmpty()) { "El nombre de quien envía no puede estar vacío." }
 
@@ -169,29 +189,29 @@ class LoveCornerRepository(
 
             ensureNetworkEnabled()
 
+            val card = LoveCard(
+                authorUid = uid,
+                roomCode = LOVE_CORNER_ROOM_CODE,
+                senderLabel = cleanSender,
+                canvasTheme = canvasTheme.wireValue,
+                noteText = cleanNote,
+                drawingBase64 = cleanDrawing,
+                photoBase64 = cleanPhoto
+            )
+            val datos = card.toCreateMap()
+
             val docRef = withTimeout(UPLOAD_TIMEOUT_MS) {
-                val uid = ensureSignedInUserId(forceRetry = true)
-                val card = LoveCard(
-                    authorUid = uid,
-                    roomCode = LOVE_CORNER_ROOM_CODE,
-                    senderLabel = cleanSender,
-                    canvasTheme = canvasTheme.wireValue,
-                    noteText = cleanNote,
-                    drawingBase64 = cleanDrawing,
-                    photoBase64 = cleanPhoto
-                )
-                val datos = card.toCreateMap()
                 db.collection(LOVE_CORNER_COLLECTION)
                     .add(datos)
                     .await()
             }
             Result.success(docRef.id)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Timeout al guardar en Firestore (>8s)", e)
+            Log.e(TAG, "Timeout al guardar en Firestore (>25s)", e)
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(
                 IllegalStateException(
-                    "Error al guardar: Tiempo agotado (>8s). Verifica tu conexión e intenta de nuevo.",
+                    "Error al guardar: Tiempo agotado (>25s). Verifica tu conexión e intenta de nuevo.",
                     e
                 )
             )
@@ -211,8 +231,10 @@ class LoveCornerRepository(
         val docPath = "$LOVE_CORNER_COLLECTION/$cardId"
         return try {
             require(cardId.isNotBlank()) { "Identificador de tarjeta inválido." }
+            val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: ensureSignedInUserId(forceRetry = true)
+            require(uid.isNotBlank()) { "Sesión anónima no disponible." }
             withTimeout(UPLOAD_TIMEOUT_MS) {
-                ensureSignedInUserId(forceRetry = true)
                 db.collection(LOVE_CORNER_COLLECTION).document(cardId).delete().await()
             }
             Result.success(Unit)
@@ -228,7 +250,7 @@ class LoveCornerRepository(
     companion object {
         private const val TAG = "LoveCornerRepository"
         const val LOVE_CORNER_QUERY_LIMIT = 25L
-        const val UPLOAD_TIMEOUT_MS = 8_000L
+        const val UPLOAD_TIMEOUT_MS = 25_000L
 
         private fun createOfflineEnabledFirestore(appContext: Context): FirebaseFirestore {
             val firestore = FirebaseFirestore.getInstance(

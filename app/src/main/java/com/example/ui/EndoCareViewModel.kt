@@ -950,6 +950,10 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         }
         if (firebaseUserUidFlow.value != null) {
             loveCornerRepository.ensureNetworkEnabled()
+        } else {
+            viewModelScope.launch {
+                GoogleAuthHelper.ensureAnonymousSession(getApplication())
+            }
         }
     }
 
@@ -1041,8 +1045,8 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                     onError(message)
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                Log.e("EndoCareViewModel", "Timeout al guardar tarjeta en Firestore (>8s)", e)
-                val message = "Error al guardar: Tiempo agotado (>8s). Verifica tu conexión."
+                Log.e("EndoCareViewModel", "Timeout al guardar tarjeta en Firestore (>25s)", e)
+                val message = "Error al guardar: Tiempo agotado (>25s). Verifica tu conexión."
                 statusMessageFlow.value = message
                 onError(message)
             } catch (e: kotlinx.coroutines.CancellationException) {

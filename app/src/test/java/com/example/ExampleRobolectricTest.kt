@@ -853,8 +853,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love corner drawing compresses strictly as JPEG under 150KB and 500px max edge with 8s upload timeout`() = runTest {
-        assertEquals(8_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+    fun `love corner drawing compresses strictly as JPEG under 150KB and 500px max edge with 25s upload timeout`() = runTest {
+        assertEquals(25_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
         assertEquals(500, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_EDGE_PX)
         assertEquals(75, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
         assertTrue(com.example.export.LoveCornerImageUtils.MAX_PHOTO_UPLOAD_BASE64_CHARS < 250_000)
@@ -887,6 +887,14 @@ class ExampleRobolectricTest {
         assertNotNull(decoded)
         assertTrue(maxOf(decoded!!.width, decoded.height) <= 500)
 
+        // Verify MIME data-URI header is stripped before decoding
+        val withMimePrefix = "data:image/jpeg;base64,$base64"
+        assertEquals(base64, com.example.export.LoveCornerImageUtils.stripMimeHeader(withMimePrefix))
+        val decodedFromMime = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmap(withMimePrefix)
+        assertNotNull(decodedFromMime)
+        assertEquals(decoded.width, decodedFromMime!!.width)
+        assertEquals(decoded.height, decodedFromMime.height)
+
         val (finalDrawing, finalPhoto) = com.example.export.LoveCornerImageUtils.ensureCombinedPayloadUnder300Kb(
             drawingBase64 = base64,
             photoBase64 = base64,
@@ -913,7 +921,7 @@ class ExampleRobolectricTest {
     fun `anonymous auth helper runs signInAnonymously automatically caches failure backoff and builds direct base64 firestore payload`() = runTest {
         com.example.auth.GoogleAuthHelper.resetAuthBackoff()
         assertEquals(8_000L, com.example.auth.GoogleAuthHelper.ANON_AUTH_TIMEOUT_MS)
-        assertEquals(8_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
+        assertEquals(25_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
 
         // 1) Reuses an active UID without invoking signInAnonymously again
         var signInCalls = 0

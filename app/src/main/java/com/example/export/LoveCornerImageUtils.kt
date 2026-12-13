@@ -345,10 +345,19 @@ object LoveCornerImageUtils {
         }
     }
 
+    fun stripMimeHeader(rawBase64: String): String {
+        return rawBase64.substringAfter("base64,", missingDelimiterValue = rawBase64).trim()
+    }
+
     fun getCachedBitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
         val key = cacheKey(base64)
         return bitmapLruCache.get(key)?.takeUnless { it.isRecycled }
+    }
+
+    fun cacheDecodedBitmap(base64: String, bitmap: Bitmap) {
+        if (base64.isBlank() || bitmap.isRecycled) return
+        bitmapLruCache.put(cacheKey(base64), bitmap)
     }
 
     suspend fun decodeBase64ToBitmapAsync(base64: String?): Bitmap? {
@@ -370,7 +379,10 @@ object LoveCornerImageUtils {
     fun decodeBase64ToBitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
         return runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val cleanBase64 = stripMimeHeader(base64)
+            if (cleanBase64.isBlank()) return null
+            val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+            if (bytes.isEmpty()) return null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }

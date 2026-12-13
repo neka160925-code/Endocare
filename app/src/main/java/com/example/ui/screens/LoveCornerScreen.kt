@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,7 +95,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -180,7 +181,8 @@ fun LoveCornerScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var selectedTabIndex by remember(isSenderMode) { mutableIntStateOf(0) }
+    var selectedTabIndex by remember(isSenderMode) { mutableIntStateOf(if (isSenderMode) 1 else 0) }
+    var isWriteEnabled by remember(isSenderMode) { mutableStateOf(isSenderMode) }
     var showSenderKeyDialog by remember { mutableStateOf(false) }
     var isPreparingUpload by remember { mutableStateOf(false) }
     var sendErrorText by remember { mutableStateOf<String?>(null) }
@@ -204,18 +206,16 @@ fun LoveCornerScreen(
         }
     }
 
-    // Automatic background anonymous auth without blocking UI
+    // Automatic background anonymous auth on screen open (never inside the send action)
     LaunchedEffect(Unit) {
-        if (firebaseUserUid == null) {
-            GoogleAuthHelper.attemptAnonymousSignIn(
-                context = context,
-                scope = scope,
-                onAuthError = { errMsg ->
-                    Log.e("LoveCornerScreen", "Error en signInAnonymously: $errMsg")
-                    sendErrorText = "Error de conexión: $errMsg"
-                }
-            )
-        }
+        GoogleAuthHelper.attemptAnonymousSignIn(
+            context = context,
+            scope = scope,
+            onAuthError = { errMsg ->
+                Log.e("LoveCornerScreen", "Error en signInAnonymously: $errMsg")
+                sendErrorText = "Error de conexión: $errMsg"
+            }
+        )
     }
 
     DisposableEffect(Unit) {
@@ -314,20 +314,20 @@ fun LoveCornerScreen(
                         if (isSenderMode) {
                             FilledTonalButton(
                                 onClick = {
-                                    onExitSenderMode()
-                                    selectedTabIndex = 0
+                                    isWriteEnabled = !isWriteEnabled
+                                    selectedTabIndex = if (isWriteEnabled) 1 else 0
                                 },
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("exit_sender_mode_button")
+                                    .testTag("toggle_sender_write_mode_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.LockOpen,
+                                    imageVector = if (isWriteEnabled) Icons.Outlined.Draw else Icons.Outlined.LockOpen,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Solo lectura")
+                                Text(if (isWriteEnabled) "Escritura activa" else "Solo lectura")
                             }
                         } else {
                             IconButton(
@@ -358,7 +358,7 @@ fun LoveCornerScreen(
                     }
                 }
 
-                // Role-based navigation tabs: only Sender Mode sees the Studio tab
+                // Role-based navigation tabs: Sender Mode enables writing by default
                 if (isSenderMode) {
                     TabRow(
                         selectedTabIndex = selectedTabIndex,
@@ -372,7 +372,10 @@ fun LoveCornerScreen(
                         )
                         Tab(
                             selected = selectedTabIndex == 1,
-                            onClick = { selectedTabIndex = 1 },
+                            onClick = {
+                                isWriteEnabled = true
+                                selectedTabIndex = 1
+                            },
                             text = { Text("Estudio de Dibujo 🎨") },
                             modifier = Modifier.testTag("love_corner_studio_tab")
                         )
@@ -552,6 +555,7 @@ fun LoveCornerScreen(
             onUnlock = { code ->
                 if (onUnlockSenderMode(code)) {
                     showSenderKeyDialog = false
+                    isWriteEnabled = true
                     selectedTabIndex = 1
                     true
                 } else {
@@ -904,23 +908,25 @@ private fun KarenDedicationBanner() {
 }
 
 @Composable
-private fun rememberDecodedBase64Image(base64: String?): ImageBitmap? {
-    val cachedInitial = remember(base64) {
-        LoveCornerImageUtils.getCachedBitmap(base64)?.asImageBitmap()
-    }
-    val decodedImage by produceState<ImageBitmap?>(
-        initialValue = cachedInitial,
-        key1 = base64
-    ) {
-        if (base64.isNullOrBlank()) {
-            value = null
-        } else if (value == null) {
-            value = withContext(Dispatchers.Default) {
-                LoveCornerImageUtils.decodeBase64ToBitmapAsync(base64)?.asImageBitmap()
-            }
+private fun rememberDecodedBase64Image(rawBase64: String?): ImageBitmap? {
+    return remember(rawBase64) {
+        if (rawBase64.isNullOrBlank()) {
+            null
+        } else {
+            LoveCornerImageUtils.getCachedBitmap(rawBase64)?.asImageBitmap()
+                ?: runCatching {
+                    val cleanBase64 = rawBase64
+                        .substringAfter("base64,", missingDelimiterValue = rawBase64)
+                        .trim()
+                    if (cleanBase64.isBlank()) return@runCatching null
+                    val decodedBytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+                    if (decodedBytes.isEmpty()) return@runCatching null
+                    BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)?.also { bmp ->
+                        LoveCornerImageUtils.cacheDecodedBitmap(rawBase64, bmp)
+                    }?.asImageBitmap()
+                }.getOrNull()
         }
     }
-    return decodedImage
 }
 
 @Composable
@@ -930,7 +936,8 @@ private fun LoveCardWallItem(
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
+    val drawingBase64 = card.drawingBase64
+    val drawingBitmap = rememberDecodedBase64Image(drawingBase64)
     val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
     val dateLabel = remember(card.createdAt) {
         LoveCornerImageUtils.formatCardTimestamp(card.createdAt)
@@ -1004,9 +1011,10 @@ private fun LoveCardWallItem(
                 Image(
                     bitmap = drawingBitmap,
                     contentDescription = "Dibujo de ${card.senderLabel}",
-                    contentScale = ContentScale.FillWidth,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 320.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .border(
                             1.dp,
@@ -1020,9 +1028,10 @@ private fun LoveCardWallItem(
                 Image(
                     bitmap = photoBitmap,
                     contentDescription = "Foto compartida por ${card.senderLabel}",
-                    contentScale = ContentScale.FillWidth,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 320.dp)
                         .clip(RoundedCornerShape(18.dp))
                 )
             }
@@ -1714,10 +1723,10 @@ fun NewLoveCardSurpriseDialog(
                         Image(
                             bitmap = drawingBitmap,
                             contentDescription = "Dibujo hecho a mano de ${card.senderLabel}",
-                            contentScale = ContentScale.FillWidth,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 200.dp, max = 420.dp)
+                                .heightIn(min = 180.dp, max = 320.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .border(
                                     width = 1.5.dp,
@@ -1731,10 +1740,10 @@ fun NewLoveCardSurpriseDialog(
                         Image(
                             bitmap = photoBitmap,
                             contentDescription = "Foto especial de ${card.senderLabel}",
-                            contentScale = ContentScale.FillWidth,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 200.dp, max = 420.dp)
+                                .heightIn(min = 180.dp, max = 320.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .border(
                                     width = 1.2.dp,
