@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -43,6 +45,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +71,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
+import com.example.reminders.LoveCornerSyncService
 import com.example.ui.EndoCareUiState
 import com.example.ui.EndoCareViewModel
 import com.example.ui.screens.AppUpdateDialog
@@ -219,6 +223,9 @@ private fun EndoCareAppRoot(
             isSenderMode = uiState.isLoveCornerSenderMode,
             firebaseUserUid = uiState.firebaseUserUid,
             isSending = uiState.isSendingLoveCard,
+            favoriteCardIds = uiState.favoriteLoveCardIds,
+            sendingQuickMoodId = uiState.sendingQuickMoodId,
+            lastQuickMoodConfirmation = uiState.lastQuickMoodConfirmation,
             onClose = viewModel::closeLoveCorner,
             onUnlockSenderMode = viewModel::unlockLoveCornerSenderMode,
             onExitSenderMode = viewModel::exitLoveCornerSenderMode,
@@ -234,7 +241,9 @@ private fun EndoCareAppRoot(
                 )
             },
             onDeleteLoveCard = viewModel::deleteLoveCard,
-            onRetrySync = viewModel::retryLoveCornerSync
+            onRetrySync = viewModel::retryLoveCornerSync,
+            onToggleFavoriteCard = viewModel::toggleFavoriteLoveCard,
+            onSelectQuickMood = viewModel::sendQuickMoodAlert
         )
         return
     }
@@ -392,7 +401,9 @@ private fun EndoCareAppRoot(
                                 onOpenSymptomsTab = { navigateTo(EndoRoute.SYMPTOMS.route) },
                                 onOpenHardDayMode = viewModel::openHardDayMode,
                                 onSubmitSpecialCode = viewModel::submitSpecialCode,
-                                onOpenLoveCorner = { viewModel.openLoveCorner(senderMode = false) }
+                                onOpenLoveCorner = { viewModel.openLoveCorner(senderMode = false) },
+                                onSelectQuickMood = viewModel::sendQuickMoodAlert,
+                                onConfirmSendCalmDayNotice = viewModel::sendCalmDayNotice
                             )
                         }
                         composable(EndoRoute.SYMPTOMS.route) {
@@ -428,7 +439,7 @@ private fun EndoCareAppRoot(
                                 onSelectDate = viewModel::selectDate,
                                 onAddMedication = viewModel::addMedication,
                                 onRemoveMedication = viewModel::removeMedication,
-                                onAddReminder = viewModel::addReminder,
+                                onAddReminder = viewModel::addGentleReminder,
                                 onToggleReminder = viewModel::toggleReminder,
                                 onDeleteReminder = viewModel::deleteReminder,
                                 onOpenHardDayMode = viewModel::openHardDayMode
@@ -484,6 +495,57 @@ private fun EndoCareAppRoot(
             },
             onDismiss = { viewModel.dismissSurpriseCard(surpriseCard) },
             onOpenFullWall = { viewModel.openLoveCornerFromSurprise(surpriseCard) }
+        )
+    }
+
+    var showBatteryOptDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(canHandleShortcut, uiState.batteryOptPromptShown) {
+        if (canHandleShortcut &&
+            !uiState.batteryOptPromptShown &&
+            !LoveCornerSyncService.isIgnoringBatteryOptimizations(rootContext)
+        ) {
+            showBatteryOptDialog = true
+        }
+    }
+
+    if (showBatteryOptDialog && !uiState.showUpdateDialog && surpriseCard == null) {
+        AlertDialog(
+            onDismissRequest = {
+                showBatteryOptDialog = false
+                viewModel.markBatteryOptPromptShown()
+            },
+            title = { Text("Alertas instantáneas de Rincón N & K 💌") },
+            text = {
+                Text(
+                    "Para que los avisos de estado y notas nuevas lleguen al instante incluso con EndoCare cerrada, permite que funcione sin optimización de batería."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatteryOptDialog = false
+                        viewModel.markBatteryOptPromptShown()
+                        runCatching {
+                            rootContext.startActivity(
+                                LoveCornerSyncService.createRequestIgnoreBatteryOptimizationsIntent(rootContext)
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_ignore_battery_opt_button")
+                ) {
+                    Text("Permitir")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBatteryOptDialog = false
+                        viewModel.markBatteryOptPromptShown()
+                    }
+                ) {
+                    Text("Más tarde")
+                }
+            }
         )
     }
 }

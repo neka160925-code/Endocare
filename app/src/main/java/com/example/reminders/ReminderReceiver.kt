@@ -20,17 +20,19 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        if (action == Intent.ACTION_BOOT_COMPLETED) {
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val repo = EndoCareRepository(context.applicationContext)
+                    val appContext = context.applicationContext
+                    val repo = EndoCareRepository(appContext)
                     val reminders = repo.remindersFlow.first()
                     val appointments = repo.appointmentsFlow.first()
-                    ReminderScheduler.syncAll(context.applicationContext, reminders)
-                    ReminderScheduler.syncAllAppointments(context.applicationContext, appointments)
-                    LoveCornerNotificationHelper.schedulePeriodicCheck(context.applicationContext)
-                    LoveCornerNotificationHelper.scheduleOneMinuteCheck(context.applicationContext, immediate = true)
+                    ReminderScheduler.syncAll(appContext, reminders)
+                    ReminderScheduler.syncAllAppointments(appContext, appointments)
+                    LoveCornerNotificationHelper.schedulePeriodicCheck(appContext)
+                    LoveCornerNotificationHelper.scheduleOneMinuteCheck(appContext, immediate = true)
+                    LoveCornerSyncService.startSafely(appContext)
                 } finally {
                     pendingResult.finish()
                 }
@@ -151,6 +153,47 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
                 manager.createNotificationChannel(channel)
             }
+        }
+
+        fun showLocalNotification(
+            context: Context,
+            notificationKey: String,
+            contentTitle: String,
+            contentText: String,
+            publicText: String
+        ) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannel(context, manager)
+
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                notificationKey.hashCode(),
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(contentTitle)
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setPublicVersion(
+                    NotificationCompat.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setContentTitle("EndoCare")
+                        .setContentText(publicText)
+                        .build()
+                )
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setContentIntent(contentPendingIntent)
+                .build()
+
+            manager.notify(notificationKey.hashCode(), notification)
         }
     }
 }

@@ -968,4 +968,306 @@ class ExampleRobolectricTest {
         assertTrue(payload.containsKey("createdAt"))
         assertTrue(payload.containsKey("updatedAt"))
     }
+
+    @Test
+    fun `love corner notification text matches gentle copy and persists last notified cardId in datastore`() = runTest {
+        assertEquals(
+            "💌 Nueva nota recibida en Rincón N & K",
+            com.example.reminders.LoveCornerNotificationHelper.NEW_NOTE_NOTIFICATION_TEXT
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        assertTrue(repo.shouldNotifyForLoveCard("card_01", 10_000L))
+        assertEquals("card_01", repo.lastNotifiedLoveCardIdFlow.first())
+        // Re-evaluating the same card ID must never repeat alert
+        assertFalse(repo.shouldNotifyForLoveCard("card_01", 10_000L))
+
+        // Another newer card notifies once and updates DataStore
+        assertTrue(repo.shouldNotifyForLoveCard("card_02", 20_000L))
+        assertEquals("card_02", repo.lastNotifiedLoveCardIdFlow.first())
+        // Even old card_01 stays deduplicated in notified set
+        assertFalse(repo.shouldNotifyForLoveCard("card_01", 10_000L))
+    }
+
+    @Test
+    fun `weekly symptom trend calculates 7-day averages inflammation and delta vs previous week`() {
+        val anchor = EndoDate(2026, 12, 14)
+        val logs = mapOf(
+            // Previous week
+            "2026-12-03" to DailyLog(dateIso = "2026-12-03", painLevel = 8),
+            "2026-12-05" to DailyLog(dateIso = "2026-12-05", painLevel = 6),
+            // Current week (Dec 8..Dec 14)
+            "2026-12-10" to DailyLog(
+                dateIso = "2026-12-10",
+                painLevel = 2,
+                fatigueLevel = 1,
+                endoBelly = EndoBellyLevel.MILD,
+                mood = MoodState.SENSITIVE
+            ),
+            "2026-12-12" to DailyLog(
+                dateIso = "2026-12-12",
+                painLevel = 5,
+                fatigueLevel = 3,
+                endoBelly = EndoBellyLevel.MODERATE,
+                mood = MoodState.ANXIOUS
+            ),
+            "2026-12-14" to DailyLog(
+                dateIso = "2026-12-14",
+                painLevel = 2,
+                fatigueLevel = 5,
+                endoBelly = EndoBellyLevel.NONE,
+                mood = MoodState.LOW
+            )
+        )
+
+        val trend = CycleAnalyticsEngine.computeWeeklySymptomTrend(logs, anchor)
+        assertEquals(7, trend.days.size)
+        assertEquals(EndoDate(2026, 12, 8), trend.startDate)
+        assertEquals(anchor, trend.endDate)
+        assertEquals(3.0f, trend.averagePain, 0.01f)
+        assertEquals(3.0f, trend.averageFatigue, 0.01f)
+        assertEquals(2, trend.inflammationDays)
+        assertEquals(3, trend.moodRecordedDays)
+        assertEquals(7.0f, trend.previousWeekAveragePain, 0.01f)
+        assertEquals(-4.0f, trend.painDeltaVsPreviousWeek, 0.01f)
+        assertEquals(3, trend.activeSymptomDays)
+    }
+
+    @Test
+    fun `gentle reminders serialize intervalHours and category cleanly`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        val reminders = listOf(
+            com.example.model.MedicationReminder(
+                id = "rem_hyd",
+                title = "Hidratación suave",
+                hour = 9,
+                minute = 0,
+                enabled = true,
+                intervalHours = 3,
+                category = com.example.model.ReminderCategory.HYDRATION
+            ),
+            com.example.model.MedicationReminder(
+                id = "rem_heat",
+                title = "Descanso y calor local",
+                hour = 20,
+                minute = 30,
+                enabled = true,
+                intervalHours = 0,
+                category = com.example.model.ReminderCategory.REST_HEAT
+            )
+        )
+        repo.saveReminders(reminders)
+        val restored = repo.remindersFlow.first()
+        assertEquals(2, restored.size)
+        assertEquals(3, restored[0].intervalHours)
+        assertEquals(com.example.model.ReminderCategory.HYDRATION, restored[0].category)
+        assertEquals(0, restored[1].intervalHours)
+        assertEquals(com.example.model.ReminderCategory.REST_HEAT, restored[1].category)
+    }
+
+    @Test
+    fun `monthly summary pdf builds calendar symptoms personal note and resolves via fileprovider`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        runCatching {
+            val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            field.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
+
+        val month = EndoDate(2026, 12, 1)
+        val logs = mapOf(
+            "2026-12-02" to DailyLog(
+                dateIso = "2026-12-02",
+                isPeriodStart = true,
+                flowIntensity = FlowIntensity.MODERATE,
+                painLevel = 6,
+                painLocations = listOf(PainLocation.PELVIC),
+                endoBelly = EndoBellyLevel.MODERATE,
+                fatigueLevel = 4,
+                mood = MoodState.LOW,
+                notes = "Descanso con calor"
+            ),
+            "2026-12-03" to DailyLog(
+                dateIso = "2026-12-03",
+                flowIntensity = FlowIntensity.LIGHT,
+                painLevel = 2,
+                fatigueLevel = 2
+            )
+        )
+        val insights = CycleAnalyticsEngine.computeCycleInsights(logs, EndoDate(2026, 12, 15))
+        val summary = ClinicalReportExporter.buildMonthlyPdfSummary(
+            monthDate = month,
+            logs = logs,
+            patientAlias = "Karen",
+            cycleInsights = insights
+        )
+        assertEquals("2026-12", summary.monthKey)
+        assertEquals(31, summary.calendarCells.size)
+        assertEquals(2, summary.recordedDays.size)
+        assertEquals(2, summary.bleedingDays)
+        assertEquals(2, summary.painDaysCount)
+        assertEquals(4.0f, summary.averagePain, 0.01f)
+        assertEquals(1, summary.endoBellyDays)
+        assertTrue(summary.informativeNote.contains("registro personal", ignoreCase = true))
+        assertTrue(summary.informativeNote.contains("informativo", ignoreCase = true))
+
+        val reportsDir = java.io.File(context.cacheDir, "reports").apply { mkdirs() }
+        val monthlyPdf = java.io.File(reportsDir, "EndoCare_Resumen_Mensual_${summary.monthKey}.pdf").apply {
+            writeText("%PDF-1.4\n%EndoCare monthly")
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            monthlyPdf
+        )
+        assertNotNull(uri)
+        assertTrue(uri.toString().contains("EndoCare_Resumen_Mensual_2026-12.pdf"))
+    }
+
+    @Test
+    fun `personal patterns engine analyzes hydration rest nutrition and mood with informative disclaimer`() {
+        val logs = mapOf(
+            "2026-12-01" to DailyLog(
+                dateIso = "2026-12-01",
+                painLevel = 2,
+                fatigueLevel = 1,
+                waterGlasses = 6,
+                calmingInfusions = 2,
+                sleepQuality = 5,
+                energyLevel = 4,
+                mood = MoodState.CALM,
+                foodLogs = listOf(
+                    com.example.model.FoodLogEntry(
+                        id = "f1",
+                        name = "Salmón con quinoa",
+                        reaction = com.example.model.DigestiveReaction.WELL
+                    )
+                )
+            ),
+            "2026-12-02" to DailyLog(
+                dateIso = "2026-12-02",
+                painLevel = 7,
+                fatigueLevel = 4,
+                endoBelly = EndoBellyLevel.INTENSE,
+                waterGlasses = 2,
+                sleepQuality = 2,
+                energyLevel = 2,
+                mood = MoodState.SENSITIVE,
+                foodLogs = listOf(
+                    com.example.model.FoodLogEntry(
+                        id = "f2",
+                        name = "Lácteos",
+                        reaction = com.example.model.DigestiveReaction.BLOATED
+                    )
+                )
+            )
+        )
+
+        val report = com.example.domain.PersonalPatternsEngine.analyze(logs)
+        assertEquals(2, report.analyzedDaysCount)
+        assertTrue(report.hasEnoughData)
+        assertEquals(4, report.insights.size)
+        assertTrue(report.disclaimer.contains("informativo", ignoreCase = true))
+        val categories = report.insights.map { it.category }.toSet()
+        assertTrue(com.example.domain.PatternCategory.HYDRATION in categories)
+        assertTrue(com.example.domain.PatternCategory.REST in categories)
+        assertTrue(com.example.domain.PatternCategory.NUTRITION in categories)
+        assertTrue(com.example.domain.PatternCategory.MOOD in categories)
+    }
+
+    @Test
+    fun `quick mood alerts and calm day spec produce valid mood_alert payloads for buzon_nk_050725`() {
+        assertEquals(4, com.example.model.QuickMoodAlert.entries.size)
+        val labels = com.example.model.QuickMoodAlert.entries.map { it.chipLabel }
+        assertTrue("🌿 Día calmado" in labels)
+        assertTrue("😤 Estoy irritable / sensible" in labels)
+        assertTrue("🫂 Necesito apapacho" in labels)
+        assertTrue("🍵 Antojo / Té calentito" in labels)
+
+        val moodCard = com.example.model.LoveCard(
+            roomCode = com.example.model.LOVE_CORNER_ROOM_CODE,
+            senderLabel = "Karen 💜",
+            canvasTheme = com.example.model.CanvasBackgroundTheme.NIGHT.wireValue,
+            type = com.example.model.LOVE_CARD_TYPE_MOOD_ALERT,
+            noteText = com.example.model.QuickMoodAlert.NEED_CUDDLES.cardNote
+        )
+        assertTrue(moodCard.isMoodAlert)
+        val map = moodCard.toCreateMap()
+        assertEquals("mood_alert", map["type"])
+        assertEquals("nk_050725", map["roomCode"])
+        assertTrue(map.keys.all { it in setOf("roomCode", "senderLabel", "canvasTheme", "type", "noteText", "drawingBase64", "photoBase64", "createdAt", "updatedAt") })
+
+        val calmSpec = com.example.ui.screens.buildCalmDayCardSpec("Karen", null)
+        assertEquals("Karen 🌿", calmSpec.senderLabel)
+        assertEquals(com.example.model.CanvasBackgroundTheme.NIGHT, calmSpec.canvasTheme)
+        assertTrue(calmSpec.noteText.contains("Día de Calma"))
+    }
+
+    @Test
+    fun `favorites toggle persists in datastore and memory of the day picks deterministically`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        assertTrue(repo.toggleFavoriteLoveCard("card_b"))
+        assertTrue("card_b" in repo.favoriteLoveCardIdsFlow.first())
+        assertFalse(repo.toggleFavoriteLoveCard("card_b"))
+        assertFalse("card_b" in repo.favoriteLoveCardIdsFlow.first())
+
+        val cards = listOf(
+            com.example.model.LoveCard(id = "card_latest", noteText = "Más reciente"),
+            com.example.model.LoveCard(id = "card_old_1", noteText = "Recuerdo 1"),
+            com.example.model.LoveCard(id = "card_old_2", noteText = "Recuerdo 2")
+        )
+        val today = EndoDate(2026, 12, 16)
+        val mem1 = com.example.ui.screens.selectMemoryOfTheDay(cards, emptySet(), today)
+        val mem2 = com.example.ui.screens.selectMemoryOfTheDay(cards, emptySet(), today)
+        assertNotNull(mem1)
+        assertEquals(mem1?.id, mem2?.id)
+        assertTrue(mem1?.id != "card_latest")
+
+        val favMem = com.example.ui.screens.selectMemoryOfTheDay(cards, setOf("card_old_2"), today)
+        assertEquals("card_old_2", favMem?.id)
+    }
+
+    @Test
+    fun `glance widget storage caches snapshot and foreground sync service builds silent channel and battery intent`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = EndoCareRepository(context)
+        repo.clearAllLocalData()
+
+        val card = com.example.model.LoveCard(
+            id = "widget_card_1",
+            senderLabel = "N ❤️",
+            noteText = "Te quiero muchísimo 💜",
+            createdAt = com.google.firebase.Timestamp(1_734_300_000L, 0)
+        )
+        com.example.widget.LoveCornerWidgetStorage.saveLatestCardSnapshot(context, card)
+        val snap = com.example.widget.LoveCornerWidgetStorage.readLatestCardSnapshot(context)
+        assertTrue(snap.hasCard)
+        assertEquals("widget_card_1", snap.cardId)
+        assertEquals("N ❤️", snap.senderLabel)
+        assertEquals("Te quiero muchísimo 💜", snap.noteText)
+
+        val openIntent = com.example.widget.LoveCornerGlanceWidget.buildOpenLoveCornerIntent(context)
+        assertEquals(MainActivity.ACTION_OPEN_LOVE_CORNER, openIntent.action)
+
+        com.example.reminders.LoveCornerSyncService.ensureSilentChannel(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val silentChannel = nm.getNotificationChannel(com.example.reminders.LoveCornerSyncService.SILENT_CHANNEL_ID)
+        assertNotNull(silentChannel)
+        assertEquals(android.app.NotificationManager.IMPORTANCE_LOW, silentChannel.importance)
+        assertEquals("Rincón N & K conectado", silentChannel.name.toString())
+
+        val batteryIntent = com.example.reminders.LoveCornerSyncService.createRequestIgnoreBatteryOptimizationsIntent(context)
+        assertEquals(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, batteryIntent.action)
+        assertEquals("package:${context.packageName}", batteryIntent.data?.toString())
+    }
 }
+

@@ -27,7 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
@@ -40,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +81,7 @@ import com.example.model.ThemePreference
 import com.example.ui.EndoCareUiState
 import com.example.ui.components.EndoCard
 import com.example.ui.components.OfflinePrivacyPill
+import com.example.ui.components.PersonalPatternsCard
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
@@ -111,6 +117,7 @@ fun ReportAndPrivacyScreen(
     var selectedMonthIndex by remember(monthlyStats) {
         mutableIntStateOf((monthlyStats.size - 1).coerceAtLeast(0))
     }
+    var pdfMonth by remember { mutableStateOf(uiState.visibleMonth.firstDayOfMonth()) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showEraseDialog by remember { mutableStateOf(false) }
 
@@ -210,6 +217,123 @@ fun ReportAndPrivacyScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Patrones Personales (Nutrición + Hidratación + Descanso + Síntomas + Ánimo)
+        item {
+            PersonalPatternsCard(report = uiState.personalPatterns)
+        }
+
+        // Exportar Resumen Mensual en PDF (Calendario del ciclo y síntomas del mes)
+        item {
+            val monthKey = pdfMonth.yearMonthKey()
+            val monthLogs = uiState.dailyLogs.entries
+                .filter { (iso, log) -> iso.startsWith(monthKey) && log.hasAnyData }
+                .map { it.value }
+            val monthPainCount = monthLogs.count { it.painLevel > 0 }
+            val monthBleedCount = monthLogs.count { it.hasBleeding }
+
+            EndoCard {
+                SectionTitleRow(
+                    title = "Resumen Mensual en PDF",
+                    subtitle = "Calendario de ciclo y síntomas del mes para guardar o compartir",
+                    icon = Icons.Outlined.CalendarMonth,
+                    iconTint = LavenderPrimary
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = { pdfMonth = pdfMonth.plusMonths(-1).firstDayOfMonth() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("monthly_pdf_prev_month")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Mes anterior"
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${pdfMonth.spanishMonthName()} ${pdfMonth.year}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${monthLogs.size} días con registro · $monthBleedCount sangrado · $monthPainCount con dolor",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { pdfMonth = pdfMonth.plusMonths(1).firstDayOfMonth() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("monthly_pdf_next_month")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Mes siguiente"
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        val pdfUri = ClinicalReportExporter.generateMonthlySummaryPdfAndGetUri(
+                            context = context,
+                            monthDate = pdfMonth,
+                            logs = uiState.dailyLogs,
+                            patientAlias = uiState.settings.patientAlias,
+                            cycleInsights = uiState.cycleInsights
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, pdfUri)
+                            putExtra(
+                                Intent.EXTRA_SUBJECT,
+                                "EndoCare · Resumen ${pdfMonth.spanishMonthName()} ${pdfMonth.year}"
+                            )
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, "Compartir resumen mensual PDF")
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("export_monthly_pdf_button")
+                ) {
+                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Exportar calendario y síntomas (PDF)")
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Incluye calendario del ciclo, registro mensual y una nota de registro personal informativo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

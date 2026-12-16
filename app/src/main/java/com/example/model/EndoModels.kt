@@ -144,12 +144,20 @@ data class MedicalDocumentEntry(
     val notes: String = ""
 )
 
+enum class ReminderCategory(val label: String, val defaultTitle: String) {
+    HYDRATION("Hidratación", "Hidratación suave: toma agua o una infusión tibia"),
+    REST_HEAT("Descanso / calor local", "Descanso y calor local: pausa de cuidado suave"),
+    CUSTOM_DOSE("Toma configurada", "Medicación / Cuidado diario")
+}
+
 data class MedicationReminder(
     val id: String,
     val title: String,
     val hour: Int,
     val minute: Int,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val intervalHours: Int = 0, // 0 = diario a hora fija (AlarmManager); >0 = cada N horas (WorkManager)
+    val category: ReminderCategory = ReminderCategory.CUSTOM_DOSE
 )
 
 data class MedicalAppointment(

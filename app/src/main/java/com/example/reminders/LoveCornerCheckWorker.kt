@@ -43,6 +43,7 @@ class LoveCornerCheckWorker(
                     roomCode = it.getString("roomCode") ?: LOVE_CORNER_ROOM_CODE,
                     senderLabel = it.getString("senderLabel")?.takeIf { s -> s.isNotBlank() } ?: "N ❤️",
                     canvasTheme = it.getString("canvasTheme") ?: CanvasBackgroundTheme.CREAM.wireValue,
+                    type = it.getString("type"),
                     noteText = it.getString("noteText"),
                     drawingBase64 = it.getString("drawingBase64"),
                     photoBase64 = it.getString("photoBase64"),
@@ -51,12 +52,20 @@ class LoveCornerCheckWorker(
                 )
             }
 
+            if (latestCard != null) {
+                com.example.widget.LoveCornerWidgetStorage.saveLatestCardSnapshot(applicationContext, latestCard)
+                com.example.widget.LoveCornerGlanceWidget.refreshAll(applicationContext)
+            }
+
             val endoRepo = EndoCareRepository(applicationContext)
             val newestIncoming = endoRepo.findLatestUnseenCardByMessageId(latestCard)
             if (newestIncoming != null && newestIncoming.id.isNotBlank()) {
                 val cardMillis = newestIncoming.effectiveTimestamp?.toDate()?.time ?: System.currentTimeMillis()
                 if (endoRepo.shouldNotifyForLoveCard(newestIncoming.id, cardMillis)) {
-                    LoveCornerNotificationHelper.showNewLoveCardNotification(applicationContext)
+                    LoveCornerNotificationHelper.showIncomingLoveCardNotification(
+                        applicationContext,
+                        newestIncoming
+                    )
                 }
             }
             Result.success()

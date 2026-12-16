@@ -66,9 +66,11 @@ import com.example.model.MedicationEfficacy
 import com.example.model.MedicationEntry
 import com.example.model.MedicationReminder
 import com.example.model.ReliefLevel
+import com.example.model.ReminderCategory
 import com.example.ui.EndoCareUiState
 import com.example.ui.components.EndoCard
 import com.example.ui.components.SectionTitleRow
+import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
 import com.example.ui.theme.SageTertiary
@@ -82,7 +84,7 @@ fun ReliefScreen(
     onSelectDate: (EndoDate) -> Unit,
     onAddMedication: (String, String, String, ReliefLevel, Boolean) -> Unit,
     onRemoveMedication: (String) -> Unit,
-    onAddReminder: (String, Int, Int) -> Unit,
+    onAddReminder: (String, Int, Int, Int, ReminderCategory) -> Unit,
     onToggleReminder: (String) -> Unit,
     onDeleteReminder: (String) -> Unit,
     onOpenHardDayMode: () -> Unit
@@ -95,6 +97,8 @@ fun ReliefScreen(
     var presetNonPharm by remember { mutableStateOf(false) }
 
     var showAddReminderDialog by remember { mutableStateOf(false) }
+    var reminderPresetCategory by remember { mutableStateOf(ReminderCategory.CUSTOM_DOSE) }
+    var reminderPresetInterval by remember { mutableStateOf(0) }
     var notificationDeniedHint by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -108,7 +112,12 @@ fun ReliefScreen(
         }
     }
 
-    fun requestNotificationAndOpenReminderDialog() {
+    fun requestNotificationAndOpenReminderDialog(
+        category: ReminderCategory = ReminderCategory.CUSTOM_DOSE,
+        defaultIntervalHours: Int = 0
+    ) {
+        reminderPresetCategory = category
+        reminderPresetInterval = defaultIntervalHours
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -288,17 +297,22 @@ fun ReliefScreen(
             }
         }
 
-        // Local Reminders Section
+        // Configurable Gentle Local Reminders Section (WorkManager / AlarmManager)
         item {
             EndoCard {
                 SectionTitleRow(
-                    title = "Recordatorios Diarios Locales",
-                    subtitle = "Alarmas privadas en tu dispositivo (sin conexión)",
+                    title = "Recordatorios Amables Configurables",
+                    subtitle = "Hidratación, descanso/calor local o tus tomas programadas localmente",
                     icon = Icons.Outlined.NotificationsActive,
                     iconTint = LavenderPrimary,
                     trailing = {
                         OutlinedButton(
-                            onClick = { requestNotificationAndOpenReminderDialog() },
+                            onClick = {
+                                requestNotificationAndOpenReminderDialog(
+                                    category = ReminderCategory.CUSTOM_DOSE,
+                                    defaultIntervalHours = 0
+                                )
+                            },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("add_reminder_button")
@@ -310,6 +324,50 @@ fun ReliefScreen(
                     }
                 )
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistChip(
+                        onClick = {
+                            requestNotificationAndOpenReminderDialog(
+                                category = ReminderCategory.HYDRATION,
+                                defaultIntervalHours = 3
+                            )
+                        },
+                        label = { Text("💧 Hidratación") },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gentle_preset_hydration")
+                    )
+                    AssistChip(
+                        onClick = {
+                            requestNotificationAndOpenReminderDialog(
+                                category = ReminderCategory.REST_HEAT,
+                                defaultIntervalHours = 4
+                            )
+                        },
+                        label = { Text("🌿 Descanso / calor local") },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gentle_preset_rest")
+                    )
+                    AssistChip(
+                        onClick = {
+                            requestNotificationAndOpenReminderDialog(
+                                category = ReminderCategory.CUSTOM_DOSE,
+                                defaultIntervalHours = 0
+                            )
+                        },
+                        label = { Text("💊 Toma configurada") },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gentle_preset_dose")
+                    )
+                }
+
                 if (notificationDeniedHint) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
@@ -317,7 +375,7 @@ fun ReliefScreen(
                         shape = MaterialTheme.shapes.medium
                     ) {
                         Text(
-                            text = "Para mostrarte recordatorios diarios, activa el permiso de notificaciones en los ajustes de la app.",
+                            text = "Para mostrarte recordatorios amables, activa el permiso de notificaciones en los ajustes de la app.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(12.dp)
@@ -329,7 +387,7 @@ fun ReliefScreen(
 
                 if (uiState.reminders.isEmpty()) {
                     Text(
-                        text = "Programa recordatorios discretos para tus analgésicos, tratamiento hormonal o sesiones de calor.",
+                        text = "Configura avisos suaves locales (sin nube) para hidratarte, aplicar calor local o recordar tu medicación.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -369,9 +427,11 @@ fun ReliefScreen(
 
     if (showAddReminderDialog) {
         AddReminderDialog(
+            initialCategory = reminderPresetCategory,
+            initialIntervalHours = reminderPresetInterval,
             onDismiss = { showAddReminderDialog = false },
-            onSave = { title, hour, minute ->
-                onAddReminder(title, hour, minute)
+            onSave = { title, hour, minute, intervalHours, category ->
+                onAddReminder(title, hour, minute, intervalHours, category)
                 showAddReminderDialog = false
             }
         )
@@ -508,12 +568,16 @@ private fun ReminderRow(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = String.format(Locale.US, "%02d:%02d", reminder.hour, reminder.minute),
+                        text = if (reminder.intervalHours > 0) {
+                            "Cada ${reminder.intervalHours}h"
+                        } else {
+                            String.format(Locale.US, "%02d:%02d", reminder.hour, reminder.minute)
+                        },
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = reminder.title,
+                        text = "${reminder.category.label} · ${reminder.title}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -652,28 +716,83 @@ private fun AddMedicationDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddReminderDialog(
+    initialCategory: ReminderCategory,
+    initialIntervalHours: Int,
     onDismiss: () -> Unit,
-    onSave: (String, Int, Int) -> Unit
+    onSave: (String, Int, Int, Int, ReminderCategory) -> Unit
 ) {
-    var title by remember { mutableStateOf("Medicación / Cuidado diario") }
+    var category by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var title by remember(initialCategory) { mutableStateOf(initialCategory.defaultTitle) }
+    var intervalHours by remember(initialIntervalHours) { mutableStateOf(initialIntervalHours) }
     val timeState = rememberTimePickerState(initialHour = 9, initialMinute = 0, is24Hour = true)
+
+    val intervalOptions = listOf(
+        0 to "Hora fija diaria",
+        2 to "Cada 2h",
+        3 to "Cada 3h",
+        4 to "Cada 4h",
+        6 to "Cada 6h"
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nuevo recordatorio diario") },
+        title = { Text("Recordatorio amable") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReminderCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = {
+                                category = cat
+                                title = cat.defaultTitle
+                            },
+                            label = { Text(cat.label) }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Etiqueta discreta del aviso") },
+                    label = { Text("Mensaje amable del aviso") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                TimeInput(state = timeState)
+
+                Text(
+                    text = "Frecuencia local",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    intervalOptions.forEach { (hours, label) ->
+                        FilterChip(
+                            selected = intervalHours == hours,
+                            onClick = { intervalHours = hours },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                if (intervalHours == 0) {
+                    TimeInput(state = timeState)
+                } else {
+                    Text(
+                        text = "Se repetirá suavemente cada $intervalHours horas mediante WorkManager.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SageTertiary
+                    )
+                }
+
                 Text(
                     text = "En pantalla bloqueada el aviso se mostrará de forma privada.",
                     style = MaterialTheme.typography.bodySmall,
@@ -683,7 +802,9 @@ private fun AddReminderDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(title, timeState.hour, timeState.minute) },
+                onClick = {
+                    onSave(title, timeState.hour, timeState.minute, intervalHours, category)
+                },
                 modifier = Modifier.testTag("confirm_save_reminder")
             ) {
                 Text("Programar")

@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,14 +16,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Bolt
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -52,12 +58,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ai.WellnessAiUiState
+import com.example.domain.WeeklySymptomTrend
 import com.example.model.DailyLog
 import com.example.model.EndoBellyLevel
 import com.example.model.EndoDate
@@ -70,6 +80,7 @@ import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
 import com.example.ui.theme.SageTertiary
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,6 +114,26 @@ fun SymptomsScreen(
                 today = uiState.today,
                 onPreviousDay = { onSelectDate(uiState.selectedDate.minusDays(1)) },
                 onNextDay = { onSelectDate(uiState.selectedDate.plusDays(1)) }
+            )
+        }
+
+        // Registro Rápido con 1 toque por intensidad (Leve, Moderado, Intenso)
+        item {
+            QuickSymptomIntensityCard(
+                log = log,
+                onSetPainLevel = onSetPainLevel,
+                onSetFatigueLevel = onSetFatigueLevel,
+                onSetEndoBelly = onSetEndoBelly,
+                onToggleMood = onToggleMood
+            )
+        }
+
+        // Resumen visual de tendencias por semana
+        item {
+            WeeklySymptomTrendCard(
+                trend = uiState.weeklySymptomTrend,
+                selectedDate = uiState.selectedDate,
+                onSelectDate = onSelectDate
             )
         }
 
@@ -795,6 +826,350 @@ fun DateStepperHeader(
                 )
             }
         }
+    }
+}
+
+private enum class QuickIntensity(val label: String, val accent: Color) {
+    MILD("Leve", SageTertiary),
+    MODERATE("Moderado", AmberWarm),
+    INTENSE("Intenso", CoralSecondary)
+}
+
+@Composable
+private fun QuickSymptomIntensityCard(
+    log: DailyLog,
+    onSetPainLevel: (Int) -> Unit,
+    onSetFatigueLevel: (Int) -> Unit,
+    onSetEndoBelly: (EndoBellyLevel) -> Unit,
+    onToggleMood: (MoodState) -> Unit
+) {
+    val activePain: QuickIntensity? = when {
+        log.painLevel in 1..3 -> QuickIntensity.MILD
+        log.painLevel in 4..6 -> QuickIntensity.MODERATE
+        log.painLevel >= 7 -> QuickIntensity.INTENSE
+        else -> null
+    }
+    val activeFatigue: QuickIntensity? = when {
+        log.fatigueLevel in 1..2 -> QuickIntensity.MILD
+        log.fatigueLevel == 3 -> QuickIntensity.MODERATE
+        log.fatigueLevel >= 4 -> QuickIntensity.INTENSE
+        else -> null
+    }
+    val activeBelly: QuickIntensity? = when (log.endoBelly) {
+        EndoBellyLevel.MILD -> QuickIntensity.MILD
+        EndoBellyLevel.MODERATE -> QuickIntensity.MODERATE
+        EndoBellyLevel.INTENSE, EndoBellyLevel.SEVERE -> QuickIntensity.INTENSE
+        EndoBellyLevel.NONE -> null
+    }
+    val activeMood: QuickIntensity? = when (log.mood) {
+        MoodState.SENSITIVE -> QuickIntensity.MILD
+        MoodState.ANXIOUS -> QuickIntensity.MODERATE
+        MoodState.LOW, MoodState.IRRITABLE -> QuickIntensity.INTENSE
+        else -> null
+    }
+
+    EndoCard(
+        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        borderColor = LavenderPrimary.copy(alpha = 0.28f)
+    ) {
+        SectionTitleRow(
+            title = "Registro Rápido (1 toque)",
+            subtitle = "Marca hoy en segundos eligiendo la intensidad de cada molestia",
+            icon = Icons.Outlined.TouchApp,
+            iconTint = LavenderPrimary
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            QuickIntensityRow(
+                label = "Dolor",
+                keyPrefix = "dolor",
+                selected = activePain,
+                onSelect = { chosen ->
+                    val next = if (activePain == chosen) 0 else when (chosen) {
+                        QuickIntensity.MILD -> 2
+                        QuickIntensity.MODERATE -> 5
+                        QuickIntensity.INTENSE -> 8
+                    }
+                    onSetPainLevel(next)
+                }
+            )
+            QuickIntensityRow(
+                label = "Fatiga",
+                keyPrefix = "fatiga",
+                selected = activeFatigue,
+                onSelect = { chosen ->
+                    val next = if (activeFatigue == chosen) 0 else when (chosen) {
+                        QuickIntensity.MILD -> 1
+                        QuickIntensity.MODERATE -> 3
+                        QuickIntensity.INTENSE -> 5
+                    }
+                    onSetFatigueLevel(next)
+                }
+            )
+            QuickIntensityRow(
+                label = "Inflamación",
+                keyPrefix = "inflamacion",
+                selected = activeBelly,
+                onSelect = { chosen ->
+                    val next = if (activeBelly == chosen) EndoBellyLevel.NONE else when (chosen) {
+                        QuickIntensity.MILD -> EndoBellyLevel.MILD
+                        QuickIntensity.MODERATE -> EndoBellyLevel.MODERATE
+                        QuickIntensity.INTENSE -> EndoBellyLevel.INTENSE
+                    }
+                    onSetEndoBelly(next)
+                }
+            )
+            QuickIntensityRow(
+                label = "Estado de ánimo",
+                keyPrefix = "animo",
+                selected = activeMood,
+                onSelect = { chosen ->
+                    val targetMood = when (chosen) {
+                        QuickIntensity.MILD -> MoodState.SENSITIVE
+                        QuickIntensity.MODERATE -> MoodState.ANXIOUS
+                        QuickIntensity.INTENSE -> MoodState.LOW
+                    }
+                    onToggleMood(targetMood)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickIntensityRow(
+    label: String,
+    keyPrefix: String,
+    selected: QuickIntensity?,
+    onSelect: (QuickIntensity) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickIntensity.entries.forEach { level ->
+                val isSelected = selected == level
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) level.accent.copy(alpha = 0.24f)
+                    else MaterialTheme.colorScheme.surface,
+                    label = "quick_${keyPrefix}_${level.name}"
+                )
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(level) }
+                        .testTag("quick_symptom_${keyPrefix}_${level.label.lowercase()}"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = bgColor,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.75.dp else 1.dp,
+                        color = if (isSelected) level.accent else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = level.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) level.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeeklySymptomTrendCard(
+    trend: WeeklySymptomTrend,
+    selectedDate: EndoDate,
+    onSelectDate: (EndoDate) -> Unit
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val painColor = CoralSecondary
+    val fatigueColor = SageTertiary
+    val bellyColor = AmberWarm
+
+    EndoCard(modifier = Modifier.testTag("weekly_symptom_trend_card")) {
+        SectionTitleRow(
+            title = "Tendencia Semanal de Síntomas",
+            subtitle = "${trend.startDate.formattedShortSpanish()} – ${trend.endDate.formattedShortSpanish()} · Toca un día",
+            icon = Icons.Outlined.BarChart,
+            iconTint = SageTertiary
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(116.dp)
+        ) {
+            val count = trend.days.size.coerceAtLeast(1)
+            val slotW = size.width / count
+            val barW = (slotW * 0.2f).coerceIn(5.dp.toPx(), 12.dp.toPx())
+            val barGap = 2.dp.toPx()
+            val chartBottom = size.height - 4.dp.toPx()
+            val maxH = chartBottom - 10.dp.toPx()
+
+            for (step in 1..2) {
+                val guideY = chartBottom - (maxH * step / 2f)
+                drawLine(
+                    color = trackColor,
+                    start = Offset(0f, guideY),
+                    end = Offset(size.width, guideY),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+
+            trend.days.forEachIndexed { idx, stat ->
+                val groupWidth = barW * 3 + barGap * 2
+                val groupLeft = slotW * idx + (slotW - groupWidth) / 2f
+
+                val metrics = listOf(
+                    (stat.painLevel / 10f).coerceIn(0f, 1f) to painColor,
+                    (stat.fatigueLevel / 5f).coerceIn(0f, 1f) to fatigueColor,
+                    (stat.endoBellyLevel / 4f).coerceIn(0f, 1f) to bellyColor
+                )
+                metrics.forEachIndexed { mIdx, (ratio, color) ->
+                    val left = groupLeft + mIdx * (barW + barGap)
+                    drawRoundRect(
+                        color = trackColor.copy(alpha = 0.5f),
+                        topLeft = Offset(left, chartBottom - maxH),
+                        size = Size(barW, maxH),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    )
+                    if (ratio > 0f) {
+                        val h = (ratio * maxH).coerceAtLeast(6.dp.toPx())
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(left, chartBottom - h),
+                            size = Size(barW, h),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            trend.days.forEach { stat ->
+                val isSelected = stat.date == selectedDate
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelectDate(stat.date) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = stat.dayShortLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${stat.date.day}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TrendLegendDot(color = painColor, label = "Dolor")
+            TrendLegendDot(color = fatigueColor, label = "Fatiga")
+            TrendLegendDot(color = bellyColor, label = "Inflamación")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val avgPainStr = if (trend.averagePain > 0f) {
+                    String.format(Locale.US, "%.1f/10", trend.averagePain)
+                } else "Sin dolor"
+                val avgFatigueStr = if (trend.averageFatigue > 0f) {
+                    String.format(Locale.US, "%.1f/5", trend.averageFatigue)
+                } else "Sin fatiga"
+                Text(
+                    text = "Promedio semanal · Dolor: $avgPainStr · Fatiga: $avgFatigueStr · Inflamación: ${trend.inflammationDays} d",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val comparisonText = when {
+                    trend.activeSymptomDays == 0 -> "Todavía no hay registros en esta semana."
+                    trend.previousWeekAveragePain <= 0f -> "Días con síntomas registrados esta semana: ${trend.activeSymptomDays}/7."
+                    trend.painDeltaVsPreviousWeek <= -0.5f ->
+                        String.format(Locale.US, "Tendencia positiva: dolor %.1f puntos menor que la semana anterior.", -trend.painDeltaVsPreviousWeek)
+                    trend.painDeltaVsPreviousWeek >= 0.5f ->
+                        String.format(Locale.US, "Semana más exigente: dolor +%.1f puntos respecto a la semana previa.", trend.painDeltaVsPreviousWeek)
+                    else -> "Tendencia estable en intensidad de dolor frente a la semana pasada."
+                }
+                Text(
+                    text = comparisonText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

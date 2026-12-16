@@ -54,10 +54,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockOpen
@@ -136,11 +138,16 @@ import com.example.export.CompressedPhotoResult
 import com.example.export.LoveCornerImageUtils
 import com.example.model.BrushThickness
 import com.example.model.CanvasBackgroundTheme
+import com.example.model.EndoDate
 import com.example.model.LoveCard
 import com.example.model.LoveCornerPalette
 import com.example.model.NormalizedStroke
+import com.example.model.QuickMoodAlert
 import com.example.reminders.LoveCornerNotificationHelper
+import com.example.reminders.LoveCornerSyncService
 import com.example.ui.LoveCornerWallUiState
+import com.example.ui.components.QuickMoodAlertCard
+import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.LavenderPrimary
 import com.example.ui.theme.LetterCardBase
@@ -152,6 +159,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+fun selectMemoryOfTheDay(
+    cards: List<LoveCard>,
+    favoriteIds: Set<String> = emptySet(),
+    today: EndoDate = EndoDate.today()
+): LoveCard? {
+    if (cards.size < 2) return null
+    val historical = cards.drop(1)
+    val favoritePool = historical.filter { it.id in favoriteIds }
+    val pool = if (favoritePool.isNotEmpty()) favoritePool else historical
+    if (pool.isEmpty()) return null
+    val daySeed = (today.year * 372 + today.month * 31 + today.day).coerceAtLeast(0)
+    return pool[daySeed % pool.size]
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoveCornerScreen(
@@ -159,6 +180,9 @@ fun LoveCornerScreen(
     isSenderMode: Boolean,
     firebaseUserUid: String?,
     isSending: Boolean,
+    favoriteCardIds: Set<String> = emptySet(),
+    sendingQuickMoodId: String? = null,
+    lastQuickMoodConfirmation: String? = null,
     onClose: () -> Unit,
     onUnlockSenderMode: (String) -> Boolean,
     onExitSenderMode: () -> Unit,
@@ -172,7 +196,9 @@ fun LoveCornerScreen(
         onError: (String) -> Unit
     ) -> Unit,
     onDeleteLoveCard: (String) -> Unit,
-    onRetrySync: () -> Unit
+    onRetrySync: () -> Unit,
+    onToggleFavoriteCard: (String) -> Unit = {},
+    onSelectQuickMood: (QuickMoodAlert) -> Unit = {}
 ) {
     BackHandler(onBack = onClose)
 
@@ -498,6 +524,9 @@ fun LoveCornerScreen(
                             wallState = wallState,
                             isSenderMode = isSenderMode,
                             firebaseUserUid = firebaseUserUid,
+                            favoriteCardIds = favoriteCardIds,
+                            sendingQuickMoodId = sendingQuickMoodId,
+                            lastQuickMoodConfirmation = lastQuickMoodConfirmation,
                             hasNotificationPermission = hasNotifPermission,
                             onRequestNotificationPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -511,6 +540,8 @@ fun LoveCornerScreen(
                                 }
                             },
                             onRetrySync = onRetrySync,
+                            onToggleFavoriteCard = onToggleFavoriteCard,
+                            onSelectQuickMood = onSelectQuickMood,
                             onDownloadCard = { card ->
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) {
@@ -619,12 +650,49 @@ private fun LoveWallContent(
     wallState: LoveCornerWallUiState,
     isSenderMode: Boolean,
     firebaseUserUid: String?,
+    favoriteCardIds: Set<String>,
+    sendingQuickMoodId: String?,
+    lastQuickMoodConfirmation: String?,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRetrySync: () -> Unit,
+    onToggleFavoriteCard: (String) -> Unit,
+    onSelectQuickMood: (QuickMoodAlert) -> Unit,
     onDownloadCard: (LoveCard) -> Unit,
     onDeleteCard: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var showFavoritesOnly by remember { mutableStateOf(false) }
+    var isIgnoringBatteryOpt by remember {
+        mutableStateOf(LoveCornerSyncService.isIgnoringBatteryOptimizations(context))
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isIgnoringBatteryOpt = LoveCornerSyncService.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val successCards = (wallState as? LoveCornerWallUiState.Success)?.cards.orEmpty()
+    val memoryOfDay = remember(successCards, favoriteCardIds) {
+        selectMemoryOfTheDay(successCards, favoriteCardIds)
+    }
+    val favoritesCount = remember(successCards, favoriteCardIds) {
+        successCards.count { it.id in favoriteCardIds }
+    }
+    val visibleCards = remember(successCards, favoriteCardIds, showFavoritesOnly) {
+        if (showFavoritesOnly) {
+            successCards.filter { it.id in favoriteCardIds }
+        } else {
+            successCards
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -635,6 +703,66 @@ private fun LoveWallContent(
         if (!isSenderMode) {
             item {
                 KarenDedicationBanner()
+            }
+        }
+
+        item {
+            QuickMoodAlertCard(
+                sendingMoodId = sendingQuickMoodId,
+                lastSentConfirmation = lastQuickMoodConfirmation,
+                onSelectQuickMood = onSelectQuickMood,
+                title = "Aviso Rápido en 1 Toque 💌",
+                subtitle = "Envía al instante cómo te sientes hoy al buzón compartido"
+            )
+        }
+
+        if (!isIgnoringBatteryOpt) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = AmberWarm.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, AmberWarm.copy(alpha = 0.42f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BatteryAlert,
+                            contentDescription = null,
+                            tint = AmberWarm
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Alertas al instante sin abrir la app",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Permite a EndoCare funcionar sin restricción de batería para recibir notas y estados al momento.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        LoveCornerSyncService.createRequestIgnoreBatteryOptimizationsIntent(context)
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("battery_optimization_request_button")
+                        ) {
+                            Text("Permitir")
+                        }
+                    }
+                }
             }
         }
 
@@ -809,13 +937,94 @@ private fun LoveWallContent(
                         }
                     }
                 } else {
-                    items(wallState.cards, key = { it.id }) { card ->
-                        LoveCardWallItem(
-                            card = card,
-                            canDelete = isSenderMode,
-                            onDownload = { onDownloadCard(card) },
-                            onDelete = { onDeleteCard(card.id) }
-                        )
+                    if (memoryOfDay != null && !showFavoritesOnly) {
+                        item(key = "memory_of_day_${memoryOfDay.id}") {
+                            MemoryOfTheDayCard(
+                                card = memoryOfDay,
+                                isFavorite = memoryOfDay.id in favoriteCardIds,
+                                onToggleFavorite = { onToggleFavoriteCard(memoryOfDay.id) }
+                            )
+                        }
+                    }
+
+                    item(key = "love_corner_filter_row") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = !showFavoritesOnly,
+                                onClick = { showFavoritesOnly = false },
+                                label = { Text("Todas (${wallState.cards.size})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = LavenderPrimary.copy(alpha = 0.24f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("love_filter_all")
+                            )
+                            FilterChip(
+                                selected = showFavoritesOnly,
+                                onClick = { showFavoritesOnly = true },
+                                label = { Text("Favoritos ❤️ ($favoritesCount)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CoralSecondary.copy(alpha = 0.24f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("love_filter_favorites")
+                            )
+                        }
+                    }
+
+                    if (visibleCards.isEmpty() && showFavoritesOnly) {
+                        item(key = "empty_favorites_state") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = CoralSecondary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "Aún no marcas notas favoritas",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Toca el corazón ❤️ en tus notas o dibujos especiales para tenerlos siempre a mano aquí.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(visibleCards, key = { it.id }) { card ->
+                            LoveCardWallItem(
+                                card = card,
+                                isFavorite = card.id in favoriteCardIds,
+                                canDelete = isSenderMode,
+                                onToggleFavorite = { onToggleFavoriteCard(card.id) },
+                                onDownload = { onDownloadCard(card) },
+                                onDelete = { onDeleteCard(card.id) }
+                            )
+                        }
                     }
                 }
             }
@@ -912,9 +1121,103 @@ private fun rememberDecodedBase64Image(rawBase64: String?): ImageBitmap? {
 }
 
 @Composable
+private fun MemoryOfTheDayCard(
+    card: LoveCard,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit
+) {
+    val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
+    val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
+    val dateLabel = remember(card.effectiveTimestamp) {
+        LoveCornerImageUtils.formatCardTimestamp(card.effectiveTimestamp)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = LavenderPrimary.copy(alpha = 0.13f),
+        border = BorderStroke(1.2.dp, LavenderPrimary.copy(alpha = 0.48f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("love_corner_memory_of_day")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = LavenderPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "✨ Recuerdo del Día",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = LavenderPrimary
+                        )
+                        Text(
+                            text = "${card.senderLabel} · $dateLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Quitar recuerdo de favoritos" else "Marcar recuerdo como favorito",
+                        tint = if (isFavorite) CoralSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            val previewBitmap = drawingBitmap ?: photoBitmap
+            if (previewBitmap != null) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = "Recuerdo visual de ${card.senderLabel}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp, max = 220.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            }
+
+            val note = card.noteText?.trim().orEmpty()
+            if (note.isNotEmpty()) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LoveCardWallItem(
     card: LoveCard,
+    isFavorite: Boolean,
     canDelete: Boolean,
+    onToggleFavorite: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -925,10 +1228,16 @@ private fun LoveCardWallItem(
         LoveCornerImageUtils.formatCardTimestamp(card.effectiveTimestamp)
     }
 
+    val cardBorderColor = when {
+        card.isMoodAlert -> CoralSecondary.copy(alpha = 0.55f)
+        isFavorite -> CoralSecondary.copy(alpha = 0.48f)
+        else -> LavenderPrimary.copy(alpha = 0.35f)
+    }
+
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, LavenderPrimary.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, cardBorderColor),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("love_card_item_${card.id}")
@@ -945,13 +1254,31 @@ private fun LoveCardWallItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = card.senderLabel,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = card.senderLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (card.isMoodAlert) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = CoralSecondary.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "Estado ✨",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CoralSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = dateLabel,
                         style = MaterialTheme.typography.labelSmall,
@@ -960,6 +1287,19 @@ private fun LoveCardWallItem(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("love_card_favorite_${card.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Quitar de favoritos" else "Marcar como favorita",
+                            tint = if (isFavorite) CoralSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     FilledTonalButton(
                         onClick = onDownload,
                         modifier = Modifier.heightIn(min = 48.dp)

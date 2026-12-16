@@ -87,6 +87,7 @@ class LoveCornerRepository(
             roomCode = getString("roomCode") ?: LOVE_CORNER_ROOM_CODE,
             senderLabel = getString("senderLabel")?.takeIf { it.isNotBlank() } ?: "N ❤️",
             canvasTheme = getString("canvasTheme") ?: CanvasBackgroundTheme.CREAM.wireValue,
+            type = getString("type"),
             noteText = getString("noteText"),
             drawingBase64 = getString("drawingBase64"),
             photoBase64 = getString("photoBase64"),
@@ -101,6 +102,7 @@ class LoveCornerRepository(
         noteText: String,
         drawingBase64: String?,
         photoBase64: String?,
+        cardType: String? = null,
         onSuccess: (String) -> Unit,
         onFailure: (String) -> Unit
     ) {
@@ -143,6 +145,7 @@ class LoveCornerRepository(
                 roomCode = LOVE_CORNER_ROOM_CODE,
                 senderLabel = cleanSender,
                 canvasTheme = canvasTheme.wireValue,
+                type = cardType?.trim()?.take(40)?.takeIf { it.isNotBlank() },
                 noteText = cleanNote,
                 drawingBase64 = cleanDrawing,
                 photoBase64 = cleanPhoto

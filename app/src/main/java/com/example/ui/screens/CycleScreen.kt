@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -78,9 +79,12 @@ import com.example.model.DailyLog
 import java.util.Calendar
 import com.example.model.EndoDate
 import com.example.model.FlowIntensity
+import com.example.model.QuickMoodAlert
 import com.example.ui.EndoCareUiState
 import com.example.ui.components.EndoCard
 import com.example.ui.components.OfflinePrivacyPill
+import com.example.ui.components.PersonalPatternsCard
+import com.example.ui.components.QuickMoodAlertCard
 import com.example.ui.components.SectionTitleRow
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CoralSecondary
@@ -101,11 +105,14 @@ fun CycleScreen(
     onOpenSymptomsTab: () -> Unit,
     onOpenHardDayMode: () -> Unit,
     onSubmitSpecialCode: (String) -> Boolean,
-    onOpenLoveCorner: () -> Unit = {}
+    onOpenLoveCorner: () -> Unit = {},
+    onSelectQuickMood: (QuickMoodAlert) -> Unit = {},
+    onConfirmSendCalmDayNotice: (String, () -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val insights = uiState.cycleInsights
     val selectedLog = uiState.selectedLog
     var showSpecialCodeDialog by remember { mutableStateOf(false) }
+    var showCalmDayDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -183,6 +190,72 @@ fun CycleScreen(
         }
 
         item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(onClick = { showCalmDayDialog = true })
+                    .testTag("cycle_calm_day_button"),
+                shape = MaterialTheme.shapes.large,
+                color = SageTertiary.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, SageTertiary.copy(alpha = 0.42f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = SageTertiary.copy(alpha = 0.22f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Spa,
+                                contentDescription = null,
+                                tint = SageTertiary,
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "🌿 Día de Calma · Pausa y Apapacho",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Respiración guiada suave y aviso opcional en Rincón N & K",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Abrir Día de Calma",
+                        tint = SageTertiary
+                    )
+                }
+            }
+        }
+
+        item {
+            QuickMoodAlertCard(
+                sendingMoodId = uiState.sendingQuickMoodId,
+                lastSentConfirmation = uiState.lastQuickMoodConfirmation,
+                onSelectQuickMood = onSelectQuickMood
+            )
+        }
+
+        item {
             MonthlyCalendarCard(
                 visibleMonth = uiState.visibleMonth,
                 selectedDate = uiState.selectedDate,
@@ -208,8 +281,21 @@ fun CycleScreen(
         }
 
         item {
+            PersonalPatternsCard(report = uiState.personalPatterns)
+        }
+
+        item {
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showCalmDayDialog) {
+        CalmDayDialog(
+            patientAlias = uiState.settings.patientAlias,
+            isSendingNotice = uiState.isSendingLoveCard,
+            onDismiss = { showCalmDayDialog = false },
+            onConfirmSendNotice = onConfirmSendCalmDayNotice
+        )
     }
 
     if (showSpecialCodeDialog) {

@@ -83,6 +83,45 @@ data class NormalizedStroke(
     val isEraser: Boolean = false
 )
 
+const val LOVE_CARD_TYPE_MOOD_ALERT = "mood_alert"
+
+enum class QuickMoodAlert(
+    val id: String,
+    val emoji: String,
+    val chipLabel: String,
+    val cardNote: String,
+    val confirmationMessage: String
+) {
+    CALM_DAY(
+        id = "calm_day",
+        emoji = "🌿",
+        chipLabel = "🌿 Día calmado",
+        cardNote = "🌿 Día calmado · Hoy me siento tranquila y en paz 💜",
+        confirmationMessage = "Aviso enviado: 🌿 Día calmado"
+    ),
+    IRRITABLE_SENSITIVE(
+        id = "irritable_sensitive",
+        emoji = "😤",
+        chipLabel = "😤 Estoy irritable / sensible",
+        cardNote = "😤 Estoy irritable / sensible · Hoy necesito un poquito extra de paciencia y suavidad 💜",
+        confirmationMessage = "Aviso enviado: 😤 Estoy irritable / sensible"
+    ),
+    NEED_CUDDLES(
+        id = "need_cuddles",
+        emoji = "🫂",
+        chipLabel = "🫂 Necesito apapacho",
+        cardNote = "🫂 Necesito apapacho · Un abrazo, cariño y descanso me vendrían súper bien hoy 💜",
+        confirmationMessage = "Aviso enviado: 🫂 Necesito apapacho"
+    ),
+    CRAVING_WARM_TEA(
+        id = "craving_warm_tea",
+        emoji = "🍵",
+        chipLabel = "🍵 Antojo / Té calentito",
+        cardNote = "🍵 Antojo / Té calentito · Se me antoja algo rico o un tecito tibio hoy ✨",
+        confirmationMessage = "Aviso enviado: 🍵 Antojo / Té calentito"
+    )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class LoveCard(
@@ -91,6 +130,7 @@ data class LoveCard(
     val roomCode: String = LOVE_CORNER_ROOM_CODE,
     val senderLabel: String = "N ❤️",
     val canvasTheme: String = CanvasBackgroundTheme.CREAM.wireValue,
+    val type: String? = null,
     val noteText: String? = null,
     val drawingBase64: String? = null,
     val photoBase64: String? = null,
@@ -101,11 +141,15 @@ data class LoveCard(
     val effectiveTimestamp: Timestamp?
         get() = createdAt ?: timestamp
 
+    val isMoodAlert: Boolean
+        get() = type == LOVE_CARD_TYPE_MOOD_ALERT
+
     fun toCreateMap(): Map<String, Any> {
         val raw = mutableMapOf<String, Any?>(
             "roomCode" to roomCode,
             "senderLabel" to senderLabel,
             "canvasTheme" to canvasTheme,
+            "type" to type?.takeIf { it.isNotBlank() },
             "noteText" to noteText?.takeIf { it.isNotBlank() },
             "drawingBase64" to drawingBase64?.takeIf { it.isNotBlank() },
             "photoBase64" to photoBase64?.takeIf { it.isNotBlank() },

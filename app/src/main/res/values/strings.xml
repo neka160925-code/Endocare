@@ -7,4 +7,6 @@
     <string name="shortcut_hard_day_short">Día Difícil 💜</string>
     <string name="shortcut_hard_day_long">Modo Día Difícil 💜</string>
     <string name="shortcut_disabled_message">Este acceso directo no está disponible</string>
+    <string name="love_corner_widget_label">Rincón N &amp; K 💌</string>
+    <string name="love_corner_widget_description">Muestra la última nota o dibujo recibido en Rincón N &amp; K</string>
 </resources>

@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,6 +18,8 @@ import com.example.model.MedicalDocumentEntry
 import com.example.model.MedicationEntry
 import com.example.model.MedicationReminder
 import com.example.model.ThemePreference
+import com.example.widget.LoveCornerWidgetSnapshot
+import com.example.widget.LoveCornerWidgetStorage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -38,7 +41,15 @@ class EndoCareRepository(private val context: Context) {
         val LAST_SEEN_BUZON_TIMESTAMP = longPreferencesKey("lastSeenBuzonTimestamp")
         val LAST_SEEN_MESSAGE_ID = stringPreferencesKey("lastSeenMessageId")
         val LAST_NOTIFIED_LOVE_CARD_ID = stringPreferencesKey("last_notified_love_card_id")
+        val NOTIFIED_LOVE_CARD_IDS = stringSetPreferencesKey("notified_love_card_ids")
         val LOCAL_SENT_LOVE_CARD_IDS = stringSetPreferencesKey("local_sent_love_card_ids")
+        val FAVORITE_LOVE_CARD_IDS = stringSetPreferencesKey("favorite_love_card_ids")
+        val WIDGET_CARD_ID = stringPreferencesKey("widget_card_id")
+        val WIDGET_CARD_SENDER = stringPreferencesKey("widget_card_sender")
+        val WIDGET_CARD_NOTE = stringPreferencesKey("widget_card_note")
+        val WIDGET_CARD_DATE = stringPreferencesKey("widget_card_date")
+        val WIDGET_CARD_HAS_MEDIA = booleanPreferencesKey("widget_card_has_media")
+        val BATTERY_OPT_PROMPT_SHOWN = booleanPreferencesKey("battery_opt_prompt_shown")
     }
 
     val dailyLogsFlow: Flow<Map<String, DailyLog>> = context.endoCareDataStore.data.map { prefs ->
@@ -72,6 +83,18 @@ class EndoCareRepository(private val context: Context) {
 
     val lastSeenMessageIdFlow: Flow<String?> = context.endoCareDataStore.data.map { prefs ->
         prefs[Keys.LAST_SEEN_MESSAGE_ID]
+    }
+
+    val lastNotifiedLoveCardIdFlow: Flow<String?> = context.endoCareDataStore.data.map { prefs ->
+        prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID]
+    }
+
+    val favoriteLoveCardIdsFlow: Flow<Set<String>> = context.endoCareDataStore.data.map { prefs ->
+        prefs[Keys.FAVORITE_LOVE_CARD_IDS].orEmpty()
+    }
+
+    val batteryOptPromptShownFlow: Flow<Boolean> = context.endoCareDataStore.data.map { prefs ->
+        prefs[Keys.BATTERY_OPT_PROMPT_SHOWN] ?: false
     }
 
     suspend fun saveDailyLog(log: DailyLog) {
@@ -318,16 +341,83 @@ class EndoCareRepository(private val context: Context) {
                 prefs[Keys.LAST_SEEN_LOVE_CARD_MILLIS] ?: 0L
             )
             val lastNotifiedId = prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID]
+            val notifiedIds = prefs[Keys.NOTIFIED_LOVE_CARD_IDS]?.toMutableList() ?: mutableListOf()
             if (cardId !in sentBySelf &&
                 cardId != lastSeenMessageId &&
                 cardId != lastNotifiedId &&
+                cardId !in notifiedIds &&
                 createdAtMillis > lastSeen
             ) {
                 prefs[Keys.LAST_NOTIFIED_LOVE_CARD_ID] = cardId
+                notifiedIds.add(cardId)
+                while (notifiedIds.size > 60) {
+                    notifiedIds.removeAt(0)
+                }
+                prefs[Keys.NOTIFIED_LOVE_CARD_IDS] = notifiedIds.toSet()
                 shouldNotify = true
             }
         }
         return shouldNotify
+    }
+
+    suspend fun toggleFavoriteLoveCard(cardId: String): Boolean {
+        if (cardId.isBlank()) return false
+        var isNowFavorite = false
+        context.endoCareDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_LOVE_CARD_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (cardId in current) {
+                current.remove(cardId)
+                isNowFavorite = false
+            } else {
+                current.add(cardId)
+                isNowFavorite = true
+            }
+            prefs[Keys.FAVORITE_LOVE_CARD_IDS] = current
+        }
+        return isNowFavorite
+    }
+
+    suspend fun saveLatestWidgetCardSnapshot(snapshot: LoveCornerWidgetSnapshot) {
+        context.endoCareDataStore.edit { prefs ->
+            prefs[Keys.WIDGET_CARD_ID] = snapshot.cardId
+            prefs[Keys.WIDGET_CARD_SENDER] = snapshot.senderLabel
+            prefs[Keys.WIDGET_CARD_NOTE] = snapshot.noteText
+            prefs[Keys.WIDGET_CARD_DATE] = snapshot.dateLabel
+            prefs[Keys.WIDGET_CARD_HAS_MEDIA] = snapshot.hasVisualMedia
+        }
+    }
+
+    suspend fun getLatestWidgetCardSnapshot(): LoveCornerWidgetSnapshot {
+        val prefs = context.endoCareDataStore.data.first()
+        return LoveCornerWidgetSnapshot(
+            cardId = prefs[Keys.WIDGET_CARD_ID].orEmpty(),
+            senderLabel = prefs[Keys.WIDGET_CARD_SENDER].orEmpty(),
+            noteText = prefs[Keys.WIDGET_CARD_NOTE].orEmpty(),
+            dateLabel = prefs[Keys.WIDGET_CARD_DATE].orEmpty(),
+            hasVisualMedia = prefs[Keys.WIDGET_CARD_HAS_MEDIA] ?: false
+        )
+    }
+
+    suspend fun markBatteryOptPromptShown() {
+        context.endoCareDataStore.edit { prefs ->
+            prefs[Keys.BATTERY_OPT_PROMPT_SHOWN] = true
+        }
+    }
+
+    suspend fun getNotifiedLoveCardIds(): Set<String> {
+        val prefs = context.endoCareDataStore.data.first()
+        return prefs[Keys.NOTIFIED_LOVE_CARD_IDS].orEmpty()
+    }
+
+    suspend fun seedInitialNotifiedCardIds(cardIds: Collection<String>) {
+        if (cardIds.isEmpty()) return
+        context.endoCareDataStore.edit { prefs ->
+            val existing = prefs[Keys.NOTIFIED_LOVE_CARD_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (existing.isEmpty()) {
+                existing.addAll(cardIds.filter { it.isNotBlank() }.take(80))
+                prefs[Keys.NOTIFIED_LOVE_CARD_IDS] = existing
+            }
+        }
     }
 
     suspend fun clearAllLocalData() {
@@ -335,6 +425,7 @@ class EndoCareRepository(private val context: Context) {
             prefs.clear()
         }
         MedicalVaultStorage.clearAllVaultFiles(context)
+        LoveCornerWidgetStorage.clearPreview(context)
     }
 
     companion object {

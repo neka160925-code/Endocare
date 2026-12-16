@@ -33,6 +33,7 @@ object LoveCornerNotificationHelper {
     private const val WORK_NAME = "love_corner_periodic_check"
     private const val ONE_MINUTE_WORK_NAME = "love_corner_one_minute_check"
     const val ONE_MINUTE_INTERVAL_MINUTES = 1L
+    const val NEW_NOTE_NOTIFICATION_TEXT = "💌 Nueva nota recibida en Rincón N & K"
 
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -55,6 +56,60 @@ object LoveCornerNotificationHelper {
     }
 
     fun showNewLoveCardNotification(context: Context) {
+        showLoveCornerHighPriorityAlert(
+            context = context,
+            notificationId = NOTIFICATION_ID,
+            title = "Rincón N & K",
+            body = NEW_NOTE_NOTIFICATION_TEXT,
+            publicText = "Tienes un mensaje privado nuevo"
+        )
+    }
+
+    fun showIncomingLoveCardNotification(context: Context, card: com.example.model.LoveCard) {
+        val cleanNote = card.noteText?.trim().orEmpty()
+        val (title, body, publicText) = if (card.isMoodAlert) {
+            val sender = card.senderLabel.ifBlank { "Karen 💜" }
+            val alertBody = cleanNote.ifBlank { "Envió un aviso rápido de cómo se siente 💜" }
+            Triple(
+                "💌 Estado de $sender",
+                alertBody,
+                "Aviso rápido recibido en Rincón N & K"
+            )
+        } else {
+            val bodyText = if (cleanNote.isNotBlank()) {
+                "$NEW_NOTE_NOTIFICATION_TEXT\n${card.senderLabel}: ${cleanNote.take(120)}"
+            } else {
+                NEW_NOTE_NOTIFICATION_TEXT
+            }
+            Triple(
+                "Rincón N & K",
+                bodyText,
+                "Tienes un mensaje privado nuevo"
+            )
+        }
+
+        val uniqueId = if (card.id.isNotBlank()) {
+            NOTIFICATION_ID + (card.id.hashCode() and 0x0FFF)
+        } else {
+            NOTIFICATION_ID
+        }
+
+        showLoveCornerHighPriorityAlert(
+            context = context,
+            notificationId = uniqueId,
+            title = title,
+            body = body,
+            publicText = publicText
+        )
+    }
+
+    private fun showLoveCornerHighPriorityAlert(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String,
+        publicText: String
+    ) {
         if (!hasNotificationPermission(context)) return
 
         runCatching {
@@ -67,35 +122,36 @@ object LoveCornerNotificationHelper {
             }
             val contentPendingIntent = PendingIntent.getActivity(
                 context,
-                NOTIFICATION_ID,
+                notificationId,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_shortcut_hard_day)
-                .setContentTitle("Rincón N & K 💌")
-                .setContentText("💌 Tienes un nuevo dibujo o nota especial en Endocare")
+                .setContentTitle(title)
+                .setContentText(body)
                 .setStyle(
                     NotificationCompat.BigTextStyle()
-                        .bigText("💌 Tienes un nuevo dibujo o nota especial en Endocare")
+                        .bigText(body)
                 )
                 .setPublicVersion(
                     NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_shortcut_hard_day)
                         .setContentTitle("EndoCare")
-                        .setContentText("Tienes un mensaje privado nuevo")
+                        .setContentText(publicText)
                         .build()
                 )
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setVibrate(longArrayOf(0L, 220L, 120L, 220L))
+                .setVibrate(longArrayOf(0L, 260L, 120L, 260L))
                 .setAutoCancel(true)
                 .setContentIntent(contentPendingIntent)
                 .build()
 
-            manager.notify(NOTIFICATION_ID, notification)
+            manager.notify(notificationId, notification)
         }.onFailure { err ->
             Log.w(TAG, "Unable to show Love Corner notification: ${err.message}")
         }

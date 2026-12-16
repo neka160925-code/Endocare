@@ -22,6 +22,7 @@ service cloud.firestore {
              data.senderLabel.size() <= 40 &&
              data.canvasTheme is string &&
              (data.canvasTheme == 'cream' || data.canvasTheme == 'night') &&
+             (!('type' in data) || (data.type is string && data.type.size() >= 1 && data.type.size() <= 40)) &&
              (!('noteText' in data) || (data.noteText is string && data.noteText.size() <= 1500)) &&
              (!('drawingBase64' in data) || (data.drawingBase64 is string && data.drawingBase64.size() <= 250000)) &&
              (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 250000)) &&
@@ -47,6 +48,7 @@ service cloud.firestore {
                          'roomCode',
                          'senderLabel',
                          'canvasTheme',
+                         'type',
                          'noteText',
                          'drawingBase64',
                          'photoBase64',

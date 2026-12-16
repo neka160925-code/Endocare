@@ -20,6 +20,9 @@ import com.example.domain.CycleInsights
 import com.example.domain.FoodTriggerInsight
 import com.example.domain.MonthlyPainStat
 import com.example.domain.NutritionCatalog
+import com.example.domain.PersonalPatternsEngine
+import com.example.domain.PersonalPatternsReport
+import com.example.domain.WeeklySymptomTrend
 import com.example.model.AppSettings
 import com.example.model.DailyLog
 import com.example.model.DigestiveReaction
@@ -36,18 +39,25 @@ import com.example.model.MedicationReminder
 import com.example.model.MoodState
 import com.example.model.PainLocation
 import com.example.model.ReliefLevel
+import com.example.model.ReminderCategory
 import com.example.model.ThemePreference
 import com.example.BuildConfig
 import com.example.model.CanvasBackgroundTheme
 import com.example.model.DEFAULT_GITHUB_REPO
+import com.example.model.LOVE_CARD_TYPE_MOOD_ALERT
 import com.example.model.LoveCard
+import com.example.model.QuickMoodAlert
 import com.example.reminders.LoveCornerNotificationHelper
+import com.example.reminders.LoveCornerSyncService
 import com.example.reminders.ReminderScheduler
+import com.example.ui.screens.buildCalmDayCardSpec
 import com.example.ui.screens.isRomanticSecretCode
 import com.example.ui.screens.isSenderMasterCode
 import com.example.update.ApkDownloadState
 import com.example.update.GitHubReleaseInfo
 import com.example.update.GitHubUpdateManager
+import com.example.widget.LoveCornerGlanceWidget
+import com.example.widget.LoveCornerWidgetStorage
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +114,11 @@ data class EndoCareUiState(
     val firebaseUserUid: String? = null,
     val isSendingLoveCard: Boolean = false,
     val loveCornerWallState: LoveCornerWallUiState = LoveCornerWallUiState.Loading,
-    val unseenSurpriseCard: LoveCard? = null
+    val unseenSurpriseCard: LoveCard? = null,
+    val favoriteLoveCardIds: Set<String> = emptySet(),
+    val sendingQuickMoodId: String? = null,
+    val lastQuickMoodConfirmation: String? = null,
+    val batteryOptPromptShown: Boolean = false
 ) {
     val effectiveAppVersion: String
         get() = GitHubUpdateManager.effectiveInstalledVersion(
@@ -136,6 +150,12 @@ data class EndoCareUiState(
 
     val consultationQuestions: List<String>
         get() = ConsultationQuestionsEngine.generateQuestions(dailyLogs, today)
+
+    val weeklySymptomTrend: WeeklySymptomTrend
+        get() = CycleAnalyticsEngine.computeWeeklySymptomTrend(dailyLogs, selectedDate)
+
+    val personalPatterns: PersonalPatternsReport
+        get() = PersonalPatternsEngine.analyze(dailyLogs)
 }
 
 class EndoCareViewModel(application: Application) : AndroidViewModel(application) {
@@ -162,6 +182,8 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     private val loveCornerWallStateFlow = MutableStateFlow<LoveCornerWallUiState>(LoveCornerWallUiState.Loading)
     private val pendingSurpriseCardFlow = MutableStateFlow<LoveCard?>(null)
     private val loveCornerRetryTriggerFlow = MutableStateFlow(0)
+    private val sendingQuickMoodIdFlow = MutableStateFlow<String?>(null)
+    private val lastQuickMoodConfirmationFlow = MutableStateFlow<String?>(null)
 
     private var aiJob: Job? = null
     private var aiRecipeJob: Job? = null
@@ -186,7 +208,11 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         val firebaseUserUid: String?,
         val isSending: Boolean,
         val wallState: LoveCornerWallUiState,
-        val unseenSurpriseCard: LoveCard?
+        val unseenSurpriseCard: LoveCard?,
+        val favoriteCardIds: Set<String>,
+        val sendingQuickMoodId: String?,
+        val lastQuickMoodConfirmation: String?,
+        val batteryOptPromptShown: Boolean
     )
 
     private val loveCornerUiFlow = combine(
@@ -195,15 +221,24 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
         firebaseUserUidFlow,
         isSendingLoveCardFlow,
         loveCornerWallStateFlow,
-        pendingSurpriseCardFlow
+        pendingSurpriseCardFlow,
+        repository.favoriteLoveCardIdsFlow,
+        sendingQuickMoodIdFlow,
+        lastQuickMoodConfirmationFlow,
+        repository.batteryOptPromptShownFlow
     ) { values ->
+        @Suppress("UNCHECKED_CAST")
         LoveCornerUiBundle(
             showLoveCorner = values[0] as Boolean,
             isSenderMode = values[1] as Boolean,
             firebaseUserUid = values[2] as String?,
             isSending = values[3] as Boolean,
             wallState = values[4] as LoveCornerWallUiState,
-            unseenSurpriseCard = values[5] as LoveCard?
+            unseenSurpriseCard = values[5] as LoveCard?,
+            favoriteCardIds = values[6] as Set<String>,
+            sendingQuickMoodId = values[7] as String?,
+            lastQuickMoodConfirmation = values[8] as String?,
+            batteryOptPromptShown = values[9] as Boolean
         )
     }
 
@@ -306,7 +341,11 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             firebaseUserUid = loveUi.firebaseUserUid,
             isSendingLoveCard = loveUi.isSending,
             loveCornerWallState = loveUi.wallState,
-            unseenSurpriseCard = loveUi.unseenSurpriseCard
+            unseenSurpriseCard = loveUi.unseenSurpriseCard,
+            favoriteLoveCardIds = loveUi.favoriteCardIds,
+            sendingQuickMoodId = loveUi.sendingQuickMoodId,
+            lastQuickMoodConfirmation = loveUi.lastQuickMoodConfirmation,
+            batteryOptPromptShown = loveUi.batteryOptPromptShown
         )
     }.stateIn(
         scope = viewModelScope,
@@ -332,6 +371,7 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
             LoveCornerNotificationHelper.ensureNotificationChannel(getApplication())
             LoveCornerNotificationHelper.schedulePeriodicCheck(getApplication())
             LoveCornerNotificationHelper.scheduleOneMinuteCheck(getApplication(), immediate = true)
+            LoveCornerSyncService.startSafely(getApplication())
             startLoveCornerSyncObserver()
         }
     }
@@ -360,6 +400,8 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                             }
                             val cardMillis = latestCard.effectiveTimestamp?.toDate()?.time
                                 ?: System.currentTimeMillis()
+                            LoveCornerWidgetStorage.saveLatestCardSnapshot(getApplication(), latestCard)
+                            LoveCornerGlanceWidget.refreshAll(getApplication())
                             if (showLoveCornerFlow.value) {
                                 pendingSurpriseCardFlow.value = null
                                 repository.markLoveCardMessageSeen(latestCard.id, cardMillis)
@@ -369,7 +411,10 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                                 if (unseen != null &&
                                     repository.shouldNotifyForLoveCard(unseen.id, cardMillis)
                                 ) {
-                                    LoveCornerNotificationHelper.showNewLoveCardNotification(getApplication())
+                                    LoveCornerNotificationHelper.showIncomingLoveCardNotification(
+                                        getApplication(),
+                                        unseen
+                                    )
                                 }
                             }
                         }
@@ -409,7 +454,23 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                                 isFromCache = wallSnapshot.isFromCache,
                                 hasPendingWrites = wallSnapshot.hasPendingWrites
                             )
-                            markLoveCardsSeenIfOpen(wallSnapshot.cards)
+                            val newestCard = wallSnapshot.cards.firstOrNull { it.id.isNotBlank() }
+                            if (newestCard != null) {
+                                LoveCornerWidgetStorage.saveLatestCardSnapshot(getApplication(), newestCard)
+                                LoveCornerGlanceWidget.refreshAll(getApplication())
+                            }
+                            if (showLoveCornerFlow.value) {
+                                markLoveCardsSeenIfOpen(wallSnapshot.cards)
+                            } else if (newestCard != null) {
+                                val cardMillis = newestCard.effectiveTimestamp?.toDate()?.time
+                                    ?: System.currentTimeMillis()
+                                if (repository.shouldNotifyForLoveCard(newestCard.id, cardMillis)) {
+                                    LoveCornerNotificationHelper.showIncomingLoveCardNotification(
+                                        getApplication(),
+                                        newestCard
+                                    )
+                                }
+                            }
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -615,19 +676,41 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addReminder(title: String, hour: Int, minute: Int) {
-        val cleanTitle = title.trim().ifEmpty { "Tomar medicación o medida de alivio" }
+        addGentleReminder(
+            title = title,
+            hour = hour,
+            minute = minute,
+            intervalHours = 0,
+            category = ReminderCategory.CUSTOM_DOSE
+        )
+    }
+
+    fun addGentleReminder(
+        title: String,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+        category: ReminderCategory
+    ) {
+        val cleanTitle = title.trim().ifEmpty { category.defaultTitle }
         val newReminder = MedicationReminder(
             id = UUID.randomUUID().toString(),
             title = cleanTitle,
             hour = hour.coerceIn(0, 23),
             minute = minute.coerceIn(0, 59),
-            enabled = true
+            enabled = true,
+            intervalHours = intervalHours.coerceIn(0, 24),
+            category = category
         )
         viewModelScope.launch {
             val nextList = uiState.value.reminders + newReminder
             repository.saveReminders(nextList)
             ReminderScheduler.syncAll(getApplication(), nextList)
-            statusMessageFlow.value = "Recordatorio diario programado"
+            statusMessageFlow.value = if (newReminder.intervalHours > 0) {
+                "Recordatorio amable cada ${newReminder.intervalHours}h activado"
+            } else {
+                "Recordatorio diario programado"
+            }
         }
     }
 
@@ -1015,6 +1098,109 @@ class EndoCareViewModel(application: Application) : AndroidViewModel(application
                 statusMessageFlow.value = message
                 onError(message)
             }
+        }
+    }
+
+    fun sendQuickMoodAlert(mood: QuickMoodAlert) {
+        if (sendingQuickMoodIdFlow.value != null) return
+        sendingQuickMoodIdFlow.value = mood.id
+        val alias = uiState.value.settings.patientAlias
+            .trim()
+            .ifBlank { com.example.model.DEFAULT_PATIENT_NAME }
+        val senderLabel = "$alias 💜".take(40)
+        viewModelScope.launch {
+            try {
+                loveCornerRepository.sendLoveCard(
+                    senderLabel = senderLabel,
+                    canvasTheme = CanvasBackgroundTheme.NIGHT,
+                    noteText = mood.cardNote,
+                    drawingBase64 = null,
+                    photoBase64 = null,
+                    cardType = LOVE_CARD_TYPE_MOOD_ALERT,
+                    onSuccess = { cardId ->
+                        sendingQuickMoodIdFlow.value = null
+                        lastQuickMoodConfirmationFlow.value = "💌 ${mood.confirmationMessage}"
+                        statusMessageFlow.value = "💌 ${mood.confirmationMessage}"
+                        viewModelScope.launch {
+                            repository.recordSentLoveCardId(cardId)
+                            LoveCornerGlanceWidget.refreshAll(getApplication())
+                        }
+                    },
+                    onFailure = { errMsg ->
+                        sendingQuickMoodIdFlow.value = null
+                        statusMessageFlow.value = "No se pudo enviar el aviso: $errMsg"
+                    }
+                )
+            } catch (e: CancellationException) {
+                sendingQuickMoodIdFlow.value = null
+                throw e
+            } catch (e: Exception) {
+                sendingQuickMoodIdFlow.value = null
+                statusMessageFlow.value = "No se pudo enviar el aviso: ${e.localizedMessage ?: "Error"}"
+            }
+        }
+    }
+
+    fun sendCalmDayNotice(
+        customNote: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val spec = buildCalmDayCardSpec(
+            patientAlias = uiState.value.settings.patientAlias,
+            customNote = customNote
+        )
+        isSendingLoveCardFlow.value = true
+        viewModelScope.launch {
+            try {
+                loveCornerRepository.sendLoveCard(
+                    senderLabel = spec.senderLabel,
+                    canvasTheme = spec.canvasTheme,
+                    noteText = spec.noteText,
+                    drawingBase64 = null,
+                    photoBase64 = null,
+                    cardType = LOVE_CARD_TYPE_MOOD_ALERT,
+                    onSuccess = { cardId ->
+                        isSendingLoveCardFlow.value = false
+                        statusMessageFlow.value = "🌿 Aviso de Día de Calma enviado a Rincón N & K 💌"
+                        viewModelScope.launch {
+                            repository.recordSentLoveCardId(cardId)
+                            LoveCornerGlanceWidget.refreshAll(getApplication())
+                        }
+                        onSuccess()
+                    },
+                    onFailure = { errorMsg ->
+                        isSendingLoveCardFlow.value = false
+                        statusMessageFlow.value = "Error al enviar aviso: $errorMsg"
+                        onError(errorMsg)
+                    }
+                )
+            } catch (e: CancellationException) {
+                isSendingLoveCardFlow.value = false
+                throw e
+            } catch (e: Exception) {
+                isSendingLoveCardFlow.value = false
+                val msg = e.localizedMessage ?: "No se pudo enviar el aviso."
+                statusMessageFlow.value = msg
+                onError(msg)
+            }
+        }
+    }
+
+    fun toggleFavoriteLoveCard(cardId: String) {
+        viewModelScope.launch {
+            val isFav = repository.toggleFavoriteLoveCard(cardId)
+            statusMessageFlow.value = if (isFav) {
+                "❤️ Guardada en tus notas favoritas"
+            } else {
+                "Quitada de favoritos"
+            }
+        }
+    }
+
+    fun markBatteryOptPromptShown() {
+        viewModelScope.launch {
+            repository.markBatteryOptPromptShown()
         }
     }
 

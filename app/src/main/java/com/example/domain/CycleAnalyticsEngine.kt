@@ -77,6 +77,29 @@ data class MedicationEffectivenessStat(
     }
 }
 
+data class WeeklySymptomDayStat(
+    val date: EndoDate,
+    val dayShortLabel: String,
+    val painLevel: Int,
+    val fatigueLevel: Int,
+    val endoBellyLevel: Int,
+    val mood: MoodState?,
+    val hasAnySymptom: Boolean
+)
+
+data class WeeklySymptomTrend(
+    val startDate: EndoDate,
+    val endDate: EndoDate,
+    val days: List<WeeklySymptomDayStat>,
+    val averagePain: Float,
+    val averageFatigue: Float,
+    val inflammationDays: Int,
+    val moodRecordedDays: Int,
+    val previousWeekAveragePain: Float,
+    val painDeltaVsPreviousWeek: Float,
+    val activeSymptomDays: Int
+)
+
 data class ClinicalReportData(
     val generatedDate: EndoDate,
     val periodStartDate: EndoDate,
@@ -377,6 +400,72 @@ object CycleAnalyticsEngine {
             medicationStats = medStats,
             cycleInsights = computeCycleInsights(logs, today),
             recentNotes = notes
+        )
+    }
+
+    fun computeWeeklySymptomTrend(
+        logs: Map<String, DailyLog>,
+        anchorDate: EndoDate = EndoDate.today()
+    ): WeeklySymptomTrend {
+        val days = (6 downTo 0).map { offset ->
+            val date = anchorDate.minusDays(offset)
+            val log = logs[date.isoString]
+            val pain = log?.painLevel ?: 0
+            val fatigue = log?.fatigueLevel ?: 0
+            val belly = log?.endoBelly?.level ?: 0
+            val mood = log?.mood
+            val dayLabel = when (date.dayOfWeekMondayFirst()) {
+                1 -> "L"
+                2 -> "M"
+                3 -> "X"
+                4 -> "J"
+                5 -> "V"
+                6 -> "S"
+                else -> "D"
+            }
+            WeeklySymptomDayStat(
+                date = date,
+                dayShortLabel = dayLabel,
+                painLevel = pain,
+                fatigueLevel = fatigue,
+                endoBellyLevel = belly,
+                mood = mood,
+                hasAnySymptom = pain > 0 || fatigue > 0 || belly > 0 || mood != null
+            )
+        }
+
+        val painEntries = days.filter { it.painLevel > 0 }
+        val avgPain = if (painEntries.isNotEmpty()) {
+            painEntries.map { it.painLevel }.average().toFloat()
+        } else 0f
+
+        val fatigueEntries = days.filter { it.fatigueLevel > 0 }
+        val avgFatigue = if (fatigueEntries.isNotEmpty()) {
+            fatigueEntries.map { it.fatigueLevel }.average().toFloat()
+        } else 0f
+
+        val previousPainValues = (13 downTo 7).mapNotNull { offset ->
+            logs[anchorDate.minusDays(offset).isoString]?.painLevel?.takeIf { it > 0 }
+        }
+        val prevAvgPain = if (previousPainValues.isNotEmpty()) {
+            previousPainValues.average().toFloat()
+        } else 0f
+
+        val delta = if (painEntries.isNotEmpty() && previousPainValues.isNotEmpty()) {
+            avgPain - prevAvgPain
+        } else 0f
+
+        return WeeklySymptomTrend(
+            startDate = anchorDate.minusDays(6),
+            endDate = anchorDate,
+            days = days,
+            averagePain = avgPain,
+            averageFatigue = avgFatigue,
+            inflammationDays = days.count { it.endoBellyLevel > 0 },
+            moodRecordedDays = days.count { it.mood != null },
+            previousWeekAveragePain = prevAvgPain,
+            painDeltaVsPreviousWeek = delta,
+            activeSymptomDays = days.count { it.hasAnySymptom }
         )
     }
 }

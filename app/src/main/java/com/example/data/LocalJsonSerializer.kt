@@ -15,6 +15,7 @@ import com.example.model.MedicationReminder
 import com.example.model.MoodState
 import com.example.model.PainLocation
 import com.example.model.ReliefLevel
+import com.example.model.ReminderCategory
 import com.example.model.ThemePreference
 import org.json.JSONArray
 import org.json.JSONObject
@@ -190,6 +191,8 @@ object LocalJsonSerializer {
             obj.put("hour", rem.hour)
             obj.put("minute", rem.minute)
             obj.put("enabled", rem.enabled)
+            obj.put("intervalHours", rem.intervalHours)
+            obj.put("category", rem.category.name)
             arr.put(obj)
         }
         return arr.toString()
@@ -208,7 +211,12 @@ object LocalJsonSerializer {
                         title = obj.optString("title"),
                         hour = obj.optInt("hour", 9).coerceIn(0, 23),
                         minute = obj.optInt("minute", 0).coerceIn(0, 59),
-                        enabled = obj.optBoolean("enabled", true)
+                        enabled = obj.optBoolean("enabled", true),
+                        intervalHours = obj.optInt("intervalHours", 0).coerceIn(0, 24),
+                        category = enumValueOrDefault(
+                            obj.optString("category"),
+                            ReminderCategory.CUSTOM_DOSE
+                        )
                     )
                 )
             }
