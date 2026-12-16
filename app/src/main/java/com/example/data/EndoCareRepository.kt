@@ -237,13 +237,13 @@ class EndoCareRepository(private val context: Context) {
         val sentBySelf = prefs[Keys.LOCAL_SENT_LOVE_CARD_IDS].orEmpty()
         return cards
             .filter { card ->
-                val ts = card.createdAt?.toDate()?.time ?: 0L
+                val ts = card.effectiveTimestamp?.toDate()?.time ?: 0L
                 card.id.isNotBlank() &&
                     card.id !in sentBySelf &&
                     card.id != lastSeenMessageId &&
                     ts > lastSeen
             }
-            .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+            .maxByOrNull { it.effectiveTimestamp?.toDate()?.time ?: 0L }
     }
 
     suspend fun markLoveCardMessageSeen(cardId: String, timestampMillis: Long = 0L) {

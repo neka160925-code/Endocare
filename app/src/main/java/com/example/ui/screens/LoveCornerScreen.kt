@@ -132,7 +132,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.auth.GoogleAuthHelper
 import com.example.export.CompressedPhotoResult
 import com.example.export.LoveCornerImageUtils
 import com.example.model.BrushThickness
@@ -204,18 +203,6 @@ fun LoveCornerScreen(
                 }
             )
         }
-    }
-
-    // Automatic background anonymous auth on screen open (never inside the send action)
-    LaunchedEffect(Unit) {
-        GoogleAuthHelper.attemptAnonymousSignIn(
-            context = context,
-            scope = scope,
-            onAuthError = { errMsg ->
-                Log.e("LoveCornerScreen", "Error en signInAnonymously: $errMsg")
-                sendErrorText = "Error de conexión: $errMsg"
-            }
-        )
     }
 
     DisposableEffect(Unit) {
@@ -756,8 +743,8 @@ private fun LoveWallContent(
                 item {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = CoralSecondary.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, CoralSecondary.copy(alpha = 0.45f))
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, LavenderPrimary.copy(alpha = 0.4f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -766,14 +753,9 @@ private fun LoveWallContent(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Sin conexión al buzón en este momento",
+                                text = "Sincronizando con Rincón N & K…",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = wallState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(
                                 onClick = onRetrySync,
@@ -781,7 +763,7 @@ private fun LoveWallContent(
                             ) {
                                 Icon(Icons.Outlined.Refresh, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Reintentar sincronización")
+                                Text("Actualizar ahora")
                             }
                         }
                     }
@@ -830,7 +812,7 @@ private fun LoveWallContent(
                     items(wallState.cards, key = { it.id }) { card ->
                         LoveCardWallItem(
                             card = card,
-                            canDelete = isSenderMode && card.authorUid == firebaseUserUid,
+                            canDelete = isSenderMode,
                             onDownload = { onDownloadCard(card) },
                             onDelete = { onDeleteCard(card.id) }
                         )
@@ -939,8 +921,8 @@ private fun LoveCardWallItem(
     val drawingBase64 = card.drawingBase64
     val drawingBitmap = rememberDecodedBase64Image(drawingBase64)
     val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
-    val dateLabel = remember(card.createdAt) {
-        LoveCornerImageUtils.formatCardTimestamp(card.createdAt)
+    val dateLabel = remember(card.effectiveTimestamp) {
+        LoveCornerImageUtils.formatCardTimestamp(card.effectiveTimestamp)
     }
 
     Surface(
@@ -1506,7 +1488,7 @@ private fun DrawingStudioContent(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (isCompressingPhoto) "Comprimiendo foto…"
-                            else if (compressedPhoto == null) "Adjuntar foto (<150 KB)"
+                            else if (compressedPhoto == null) "Adjuntar foto (<120 KB)"
                             else "Cambiar foto (${compressedPhoto.byteCount / 1024} KB)"
                         )
                     }
@@ -1607,8 +1589,8 @@ fun NewLoveCardSurpriseDialog(
 
     val drawingBitmap = rememberDecodedBase64Image(card.drawingBase64)
     val photoBitmap = rememberDecodedBase64Image(card.photoBase64)
-    val dateLabel = remember(card.createdAt) {
-        LoveCornerImageUtils.formatCardTimestamp(card.createdAt)
+    val dateLabel = remember(card.effectiveTimestamp) {
+        LoveCornerImageUtils.formatCardTimestamp(card.effectiveTimestamp)
     }
 
     val cardShape = RoundedCornerShape(28.dp)

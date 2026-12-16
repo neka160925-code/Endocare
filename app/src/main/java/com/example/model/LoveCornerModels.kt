@@ -94,12 +94,15 @@ data class LoveCard(
     val noteText: String? = null,
     val drawingBase64: String? = null,
     val photoBase64: String? = null,
+    @ServerTimestamp val timestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val effectiveTimestamp: Timestamp?
+        get() = createdAt ?: timestamp
+
     fun toCreateMap(): Map<String, Any> {
         val raw = mutableMapOf<String, Any?>(
-            "authorUid" to authorUid,
             "roomCode" to roomCode,
             "senderLabel" to senderLabel,
             "canvasTheme" to canvasTheme,

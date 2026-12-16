@@ -68,7 +68,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
-import com.example.auth.GoogleAuthHelper
 import com.example.ui.EndoCareUiState
 import com.example.ui.EndoCareViewModel
 import com.example.ui.screens.AppUpdateDialog
@@ -175,7 +174,6 @@ private fun EndoCareAppRoot(
     val canHandleShortcut = !uiState.isLoading &&
         (!uiState.settings.isSecurityConfigured || uiState.isUnlocked)
     val rootContext = LocalContext.current
-    val rootScope = rememberCoroutineScope()
     var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -198,7 +196,6 @@ private fun EndoCareAppRoot(
     }
 
     LaunchedEffect(Unit) {
-        GoogleAuthHelper.attemptAnonymousSignIn(rootContext, rootScope)
         viewModel.ensureRootSurpriseObserverStarted()
     }
 

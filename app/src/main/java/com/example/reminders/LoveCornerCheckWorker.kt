@@ -4,20 +4,16 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.example.R
-import com.example.auth.GoogleAuthHelper
 import com.example.data.EndoCareRepository
 import com.example.data.LoveCornerRepository
 import com.example.data.OperationType
 import com.example.data.handleFirestoreError
+import com.example.model.CanvasBackgroundTheme
 import com.example.model.LOVE_CORNER_COLLECTION
 import com.example.model.LOVE_CORNER_ROOM_CODE
 import com.example.model.LoveCard
-import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
@@ -29,32 +25,37 @@ class LoveCornerCheckWorker(
     override suspend fun doWork(): Result {
         LoveCornerNotificationHelper.ensureNotificationChannel(applicationContext)
 
-        val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: GoogleAuthHelper.ensureAnonymousSession(applicationContext).getOrNull()
-        if (uid.isNullOrBlank()) {
-            LoveCornerNotificationHelper.scheduleOneMinuteCheck(applicationContext, immediate = false)
-            return Result.success()
-        }
-
         return try {
-            val dbId = applicationContext.getString(R.string.firestore_database_id)
-            val db = FirebaseFirestore.getInstance(dbId)
+            val db = LoveCornerRepository.getFirestore(applicationContext)
             val snapshot = db.collection(LOVE_CORNER_COLLECTION)
-                .whereEqualTo("roomCode", LOVE_CORNER_ROOM_CODE)
-                .limit(LoveCornerRepository.LOVE_CORNER_QUERY_LIMIT)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(1)
                 .get()
                 .await()
 
-            val latestCard = snapshot.toObjects(
-                LoveCard::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
+            val doc = snapshot.documents.firstOrNull()
+            val latestCard = doc?.let {
+                val ts = it.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: it.getTimestamp("timestamp", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                LoveCard(
+                    id = it.id,
+                    authorUid = it.getString("authorUid").orEmpty(),
+                    roomCode = it.getString("roomCode") ?: LOVE_CORNER_ROOM_CODE,
+                    senderLabel = it.getString("senderLabel")?.takeIf { s -> s.isNotBlank() } ?: "N ❤️",
+                    canvasTheme = it.getString("canvasTheme") ?: CanvasBackgroundTheme.CREAM.wireValue,
+                    noteText = it.getString("noteText"),
+                    drawingBase64 = it.getString("drawingBase64"),
+                    photoBase64 = it.getString("photoBase64"),
+                    timestamp = ts,
+                    createdAt = ts
+                )
+            }
 
             val endoRepo = EndoCareRepository(applicationContext)
             val newestIncoming = endoRepo.findLatestUnseenCardByMessageId(latestCard)
             if (newestIncoming != null && newestIncoming.id.isNotBlank()) {
-                val createdAtMillis = newestIncoming.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                if (endoRepo.shouldNotifyForLoveCard(newestIncoming.id, createdAtMillis)) {
+                val cardMillis = newestIncoming.effectiveTimestamp?.toDate()?.time ?: System.currentTimeMillis()
+                if (endoRepo.shouldNotifyForLoveCard(newestIncoming.id, cardMillis)) {
                     LoveCornerNotificationHelper.showNewLoveCardNotification(applicationContext)
                 }
             }

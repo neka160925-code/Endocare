@@ -40,12 +40,12 @@ data class CompressedPhotoResult(
 
 object LoveCornerImageUtils {
 
-    const val MAX_UPLOAD_EDGE_PX = 500
+    const val MAX_UPLOAD_EDGE_PX = 400
     const val MAX_UPLOAD_WIDTH_PX = MAX_UPLOAD_EDGE_PX
-    const val JPEG_UPLOAD_QUALITY = 75
-    const val MAX_SINGLE_MEDIA_BYTES = 148 * 1024 // < 150 KB binario
+    const val JPEG_UPLOAD_QUALITY = 65
+    const val MAX_SINGLE_MEDIA_BYTES = 118 * 1024 // < 120 KB binario
     const val MAX_SINGLE_MEDIA_BASE64_CHARS = 249_999 // < 250,000 caracteres
-    const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 198_000 // <= ~148 KB JPEG en Base64
+    const val MAX_PHOTO_UPLOAD_BASE64_CHARS = 160_000 // <= ~118 KB JPEG en Base64
     const val MAX_TOTAL_DOCUMENT_BYTES = 249_999 // < 250,000 caracteres combinados
     const val MAX_PHOTO_BYTES = MAX_SINGLE_MEDIA_BYTES
     const val MAX_DRAWING_BASE64_CHARS = MAX_PHOTO_UPLOAD_BASE64_CHARS
@@ -74,7 +74,7 @@ object LoveCornerImageUtils {
         strokes: List<NormalizedStroke>,
         theme: CanvasBackgroundTheme,
         width: Int = MAX_UPLOAD_EDGE_PX,
-        height: Int = 357
+        height: Int = 286
     ): String? {
         if (strokes.isEmpty()) return null
         val safeW = width.coerceAtLeast(1)
@@ -169,8 +169,8 @@ object LoveCornerImageUtils {
             if (bytes.isEmpty() || base64.isBlank()) {
                 error("No se pudo comprimir la imagen.")
             }
-            if (bytes.size >= 150 * 1024 || base64.length >= 250_000) {
-                error("La foto comprimida supera el límite permitido (< 150 KB / 250,000 caracteres).")
+            if (bytes.size >= 120 * 1024 || base64.length >= 250_000) {
+                error("La foto comprimida supera el límite permitido (< 120 KB).")
             }
             preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: rawBitmap
             CompressedPhotoResult(
@@ -512,7 +512,7 @@ object LoveCornerImageUtils {
 
         canvas.drawText("Rincón N & K · ${card.senderLabel}", sidePad, y, titlePaint)
         y += 42f
-        canvas.drawText(formatCardTimestamp(card.createdAt), sidePad, y, metaPaint)
+        canvas.drawText(formatCardTimestamp(card.effectiveTimestamp), sidePad, y, metaPaint)
         y += 46f
 
         if (drawingBmp != null) {

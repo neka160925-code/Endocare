@@ -665,10 +665,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love card toCreateMap aligns with firestore rules and renders strokes`() {
+    fun `love card toCreateMap aligns with buzon_nk_050725 firestore rules and renders strokes`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(
+            "ai-studio-android-endocare-e07737e3-856a-4604-8d92-dcf37da99a02",
+            context.getString(R.string.firestore_database_id)
+        )
+        assertEquals(
+            "ai-studio-android-endocare-e07737e3-856a-4604-8d92-dcf37da99a02",
+            com.example.data.LoveCornerRepository.FIRESTORE_DATABASE_ID
+        )
+        assertEquals("buzon_nk_050725", com.example.model.LOVE_CORNER_COLLECTION)
         val card = com.example.model.LoveCard(
             id = "should_not_appear_in_create_map",
-            authorUid = "uid_123",
             roomCode = com.example.model.LOVE_CORNER_ROOM_CODE,
             senderLabel = "N ❤️",
             canvasTheme = com.example.model.CanvasBackgroundTheme.NIGHT.wireValue,
@@ -678,12 +687,13 @@ class ExampleRobolectricTest {
         )
         val map = card.toCreateMap()
         assertFalse(map.containsKey("id"))
+        assertFalse(map.containsKey("authorUid"))
         assertFalse(map.containsKey("photoBase64"))
-        assertEquals("uid_123", map["authorUid"])
         assertEquals(com.example.model.LOVE_CORNER_ROOM_CODE, map["roomCode"])
         assertEquals("N ❤️", map["senderLabel"])
         assertEquals("night", map["canvasTheme"])
         assertEquals("Te amo mucho, Karen", map["noteText"])
+        assertEquals("ZmFrZQ==", map["drawingBase64"])
         assertTrue(map.containsKey("createdAt"))
         assertTrue(map.containsKey("updatedAt"))
 
@@ -853,10 +863,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `love corner drawing compresses strictly as JPEG under 150KB and 500px max edge with 25s upload timeout`() = runTest {
-        assertEquals(25_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
-        assertEquals(500, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_EDGE_PX)
-        assertEquals(75, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
+    fun `love corner drawing compresses strictly as JPEG 65 percent under 120KB and 400px max edge`() = runTest {
+        assertEquals("buzon_nk_050725", com.example.model.LOVE_CORNER_COLLECTION)
+        assertEquals(400, com.example.export.LoveCornerImageUtils.MAX_UPLOAD_EDGE_PX)
+        assertEquals(65, com.example.export.LoveCornerImageUtils.JPEG_UPLOAD_QUALITY)
+        assertTrue(com.example.export.LoveCornerImageUtils.MAX_SINGLE_MEDIA_BYTES < 120 * 1024)
         assertTrue(com.example.export.LoveCornerImageUtils.MAX_PHOTO_UPLOAD_BASE64_CHARS < 250_000)
 
         val strokes = listOf(
@@ -880,12 +891,12 @@ class ExampleRobolectricTest {
         // Verify JPEG magic header 0xFF 0xD8 (never PNG)
         assertEquals(0xFF.toByte(), rawBytes[0])
         assertEquals(0xD8.toByte(), rawBytes[1])
-        assertTrue(rawBytes.size < 150 * 1024)
+        assertTrue(rawBytes.size < 120 * 1024)
         assertTrue(base64.length < 250_000)
 
         val decoded = com.example.export.LoveCornerImageUtils.decodeBase64ToBitmap(base64)
         assertNotNull(decoded)
-        assertTrue(maxOf(decoded!!.width, decoded.height) <= 500)
+        assertTrue(maxOf(decoded!!.width, decoded.height) <= 400)
 
         // Verify MIME data-URI header is stripped before decoding
         val withMimePrefix = "data:image/jpeg;base64,$base64"
@@ -918,79 +929,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `anonymous auth helper runs signInAnonymously automatically caches failure backoff and builds direct base64 firestore payload`() = runTest {
-        com.example.auth.GoogleAuthHelper.resetAuthBackoff()
-        assertEquals(8_000L, com.example.auth.GoogleAuthHelper.ANON_AUTH_TIMEOUT_MS)
-        assertEquals(25_000L, com.example.data.LoveCornerRepository.UPLOAD_TIMEOUT_MS)
-
-        // 1) Reuses an active UID without invoking signInAnonymously again
-        var signInCalls = 0
-        val existingResult = com.example.auth.GoogleAuthHelper.resolveAnonymousUid(
-            currentUidProvider = { "anon_existing_01" },
-            signInAnonymouslyAction = {
-                signInCalls++
-                "anon_unused"
-            }
-        )
-        assertTrue(existingResult.isSuccess)
-        assertEquals("anon_existing_01", existingResult.getOrNull())
-        assertEquals(0, signInCalls)
-
-        // 2) Automatically signs in anonymously when currentUser is null
-        var currentUid: String? = null
-        val autoSignInResult = com.example.auth.GoogleAuthHelper.resolveAnonymousUid(
-            currentUidProvider = { currentUid },
-            signInAnonymouslyAction = {
-                signInCalls++
-                currentUid = "anon_karen_n_050725"
-                currentUid
-            }
-        )
-        assertTrue(autoSignInResult.isSuccess)
-        assertEquals("anon_karen_n_050725", autoSignInResult.getOrNull())
-        assertEquals(1, signInCalls)
-
-        // 3) Deduplicates rapid retries during cooldown and retries immediately when forceRetry = true
-        var failCalls = 0
-        var clockMs = 10_000L
-        val firstFail = com.example.auth.GoogleAuthHelper.resolveAnonymousUid(
-            currentUidProvider = { null },
-            signInAnonymouslyAction = {
-                failCalls++
-                throw IllegalStateException("Red no disponible")
-            },
-            nowMsProvider = { clockMs }
-        )
-        assertTrue(firstFail.isFailure)
-        assertEquals(1, failCalls)
-
-        clockMs += 1_000L
-        val throttledFail = com.example.auth.GoogleAuthHelper.resolveAnonymousUid(
-            currentUidProvider = { null },
-            signInAnonymouslyAction = {
-                failCalls++
-                "should_not_run_during_cooldown"
-            },
-            nowMsProvider = { clockMs }
-        )
-        assertTrue(throttledFail.isFailure)
-        assertEquals(1, failCalls)
-
-        val forcedRecovery = com.example.auth.GoogleAuthHelper.resolveAnonymousUid(
-            currentUidProvider = { null },
-            signInAnonymouslyAction = {
-                failCalls++
-                "anon_recovered_uid"
-            },
-            nowMsProvider = { clockMs },
-            forceRetry = true
-        )
-        assertTrue(forcedRecovery.isSuccess)
-        assertEquals("anon_recovered_uid", forcedRecovery.getOrNull())
-        assertEquals(2, failCalls)
-
-        // 4) Direct Base64 JPEG payload ready for Cloud Firestore with anonymous authorUid
-        val anonUid = forcedRecovery.getOrThrow()
+    fun `buzon_nk_050725 payload targets named firestore database with under 120KB drawing and server timestamps`() = runTest {
         val strokes = listOf(
             com.example.model.NormalizedStroke(
                 points = listOf(
@@ -1008,23 +947,25 @@ class ExampleRobolectricTest {
         )
         assertNotNull(drawingBase64)
         val jpegBytes = android.util.Base64.decode(drawingBase64!!, android.util.Base64.NO_WRAP)
-        assertTrue(jpegBytes.size < 150 * 1024)
+        assertTrue(jpegBytes.size < 120 * 1024)
         assertTrue(drawingBase64.length < 250_000)
 
         val payload = com.example.model.LoveCard(
-            authorUid = anonUid,
             roomCode = com.example.model.LOVE_CORNER_ROOM_CODE,
             senderLabel = "N ❤️",
             canvasTheme = com.example.model.CanvasBackgroundTheme.CREAM.wireValue,
-            noteText = "Dibujo directo a Firestore",
+            noteText = "Dibujo directo a buzon_nk_050725",
             drawingBase64 = drawingBase64
         ).toCreateMap()
 
-        assertEquals(anonUid, payload["authorUid"])
+        assertEquals("buzon_nk_050725", com.example.model.LOVE_CORNER_COLLECTION)
+        assertFalse(payload.containsKey("authorUid"))
+        assertFalse(payload.containsKey("id"))
         assertEquals(com.example.model.LOVE_CORNER_ROOM_CODE, payload["roomCode"])
+        assertEquals("N ❤️", payload["senderLabel"])
+        assertEquals("cream", payload["canvasTheme"])
         assertEquals(drawingBase64, payload["drawingBase64"])
         assertTrue(payload.containsKey("createdAt"))
         assertTrue(payload.containsKey("updatedAt"))
-        com.example.auth.GoogleAuthHelper.resetAuthBackoff()
     }
 }
